@@ -21,9 +21,13 @@ ALLOWED_METHODS = ("GET",)
 ALLOWED_SCHEMES = ("http", "https")
 ALLOWED_PORTS = (80, 443, 8080)
 ALLOWED_HOSTS = ()                              # rỗng: chỉ dựa vào CIDR
-ALLOWED_CIDRS = ("192.168.2.129/16",)             # dải mạng lab 192.168.0.0 - 192.168.255.255
 ALLOW_LOOPBACK = False                          # bật có chủ đích nếu DVWA local
-
+# Toàn bộ RFC 1918
+ALLOWED_CIDRS = (
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+)
 # --- Chính sách tham số ---
 DUPLICATE_PARAM_POLICY = "reject"               # "reject" | "all"
 
