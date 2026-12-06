@@ -51,6 +51,7 @@ REDACT_HEADERS = ("Cookie", "Set-Cookie", "Authorization", "X-Api-Key")
 SQL_ERROR_PATTERNS = {
     "mysql": [
         r"SQL syntax.*MySQL",
+        r"MySQL error\b",
         r"Warning.*\Wmysql_",
         r"MySqlException",
         r"check the manual that corresponds to your (MySQL|MariaDB) server version",
