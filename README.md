@@ -29,7 +29,7 @@ pip install -r requirements.txt
 ## Cấu hình
 
 1. Điều chỉnh phạm vi đích trong `config.py`:
-   - `ALLOWED_CIDRS`: Dải IP lab hợp lệ (ví dụ `("192.168.56.0/24",)`).
+   - `ALLOWED_CIDRS`: Dải IP lab nội bộ (theo chuẩn RFC 1918).
    - `ALLOWED_PORTS`: Cổng web cho phép (mặc định `(80, 443, 8080)`).
    - `ALLOW_LOOPBACK`: Đặt `True` chỉ khi target chạy trên `127.0.0.1` / `localhost`.
    - `ALLOWED_HOSTS`: Danh sách hostname cho phép (để `()` nếu chỉ lọc theo CIDR).
