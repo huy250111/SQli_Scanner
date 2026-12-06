@@ -16,7 +16,7 @@ USER_AGENT = "sqli-scanner/1.0 (lab-only)"
 MAX_REQUESTS_PER_SCAN = 100
 MAX_UNION_COLUMNS = 8
 
-# --- Phạm vi lab (chỉnh theo môi trường của bạn) ---
+# --- Phạm vi lab ---
 ALLOWED_METHODS = ("GET",)
 ALLOWED_SCHEMES = ("http", "https")
 ALLOWED_PORTS = (80, 443, 8080)
@@ -29,7 +29,7 @@ ALLOWED_CIDRS = (
     "192.168.0.0/16",
 )
 # --- Chính sách tham số ---
-DUPLICATE_PARAM_POLICY = "reject"               # "reject" | "all"
+DUPLICATE_PARAM_POLICY = "reject"               # "từ chối" | "all"
 
 # --- Lấy mẫu ---
 BASELINE_SAMPLES = 3
@@ -51,7 +51,6 @@ REDACT_HEADERS = ("Cookie", "Set-Cookie", "Authorization", "X-Api-Key")
 SQL_ERROR_PATTERNS = {
     "mysql": [
         r"SQL syntax.*MySQL",
-        r"MySQL error\b",
         r"Warning.*\Wmysql_",
         r"MySqlException",
         r"check the manual that corresponds to your (MySQL|MariaDB) server version",
