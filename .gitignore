@@ -1,0 +1,21 @@
+# Python bytecode & cache
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Scan outputs & logs (keep directory placeholders)
+results/*
+!results/.gitkeep
+logs/*
+!logs/.gitkeep
+
+# Local session / sensitive files
+.env
+*.cookie
+cookies*.txt
