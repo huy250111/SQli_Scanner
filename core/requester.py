@@ -1,5 +1,3 @@
-"""Cổng HTTP duy nhất — scope-checked, budgeted, đo thời gian từng lần thử."""
-
 from __future__ import annotations
 
 import logging
@@ -17,7 +15,6 @@ log = logging.getLogger(__name__)
 
 class BudgetExhausted(RuntimeError):
     """Đã chạm trần MAX_REQUESTS_PER_SCAN."""
-
 
 @dataclass
 class RequesterStats:
@@ -42,7 +39,10 @@ class Requester:
         self.session = requests.Session()
         self.session.trust_env = False  # không dùng proxy môi trường
         self.session.headers.update(
-            {"User-Agent": config.USER_AGENT, "Accept": "*/*"}
+            {
+                "User-Agent": config.USER_AGENT, 
+                "Accept": "*/*"
+            }
         )
         if headers:
             self.session.headers.update(headers)
@@ -75,7 +75,7 @@ class Requester:
         allow_redirects: bool = False,
         retry: bool = True,
         delay: float | None = None,
-    ) -> HttpResponse:
+    ) -> HttpResponse:  
         scope.validate_url(url)
         effective_delay = delay if delay is not None else self.delay
         if effective_delay and effective_delay > 0:

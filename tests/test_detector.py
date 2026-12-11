@@ -78,7 +78,12 @@ class TestDetector(unittest.TestCase):
     def test_likely_from_multiple_new_errors(self) -> None:
         bl = _baseline(["clean page"])
         obs = [
-            _obs("err_1", "error", "MySQL error 1064 near '''", {"payload": "1'"}),
+            _obs(
+                "err_1",
+                "error",
+                "You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version",
+                {"payload": "1'"},
+            ),
             _obs("err_2", "error", "MySqlException: syntax error", {"payload": '1"'}),
         ]
         s = detector.analyze("id", bl, obs)

@@ -1,5 +1,3 @@
-"""Cấu hình tập trung cho SQLi-Scanner (lab-only, V1)."""
-
 from __future__ import annotations
 
 from pathlib import Path

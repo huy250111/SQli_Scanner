@@ -1,5 +1,3 @@
-"""CLI điểm vào — điều phối pipeline."""
-
 from __future__ import annotations
 
 import argparse
