@@ -104,9 +104,6 @@ printf 'PHPSESSID=<session_id>; security=low' > cookie.txt
 chmod 600 cookie.txt
 ```
 
-> [!NOTE]
-> `cookie.txt`, `*.cookie`, `cookies*.txt` và `.env` đã được khai báo trong [`.gitignore`](.gitignore) để tránh commit nhầm thông tin phiên lên GitHub.
-
 ## Hướng dẫn sử dụng
 
 ### 1. Chạy thử baseline (`--dry-run`)
