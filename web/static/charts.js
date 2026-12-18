@@ -59,8 +59,8 @@ function buildEvidenceSets(evidenceSummary) {
   return { errIds, unionHits };
 }
 
-function drawTechniqueBrackets(svg, techSpans, padL, step, plotBottom, height) {
-  const bracketY = height - 20;
+function drawTechniqueBrackets(svg, techSpans, padL, step, plotBottom, height, fontSize = 10) {
+  const bracketY = height - (fontSize + 10);
   for (const span of techSpans) {
     const x1 = padL + span.start * step + 3;
     const x2 = padL + (span.end + 1) * step - 3;
@@ -83,7 +83,7 @@ function drawTechniqueBrackets(svg, techSpans, padL, step, plotBottom, height) {
           y: height - 6,
           "text-anchor": "middle",
           fill: "var(--ink-muted)",
-          "font-size": 10,
+          "font-size": fontSize,
           "font-weight": 600,
         },
         span.tech
@@ -103,6 +103,7 @@ export function renderLengthChart({
   baseline,
   evidenceSummary,
   onSelectObservation,
+  expanded = false,
 }) {
   container.replaceChildren();
   if (!observations || observations.length === 0) {
@@ -119,18 +120,21 @@ export function renderLengthChart({
   const { errIds, unionHits } = buildEvidenceSets(evidenceSummary);
 
   const lengths = observations.map((o) => Number(o.response?.response_length || 0));
-  const maxVal = Math.max(baseLen * 1.14, ...lengths, 100);
+  const maxVal = Math.max(baseLen * (expanded ? 1.18 : 1.14), ...lengths, 100);
   const yMax = Math.ceil(maxVal / 100) * 100;
 
-  const minBarSpace = 24;
-  const padL = 56;
-  const padR = 16;
-  const padT = 32;
-  const padB = 74;
-  const innerW = Math.max(520, observations.length * minBarSpace);
+  const minBarSpace = expanded ? 38 : 24;
+  const padL = expanded ? 68 : 56;
+  const padR = expanded ? 24 : 16;
+  const padT = expanded ? 40 : 32;
+  const padB = expanded ? 96 : 74;
+  const innerW = Math.max(expanded ? 980 : 520, observations.length * minBarSpace);
   const width = padL + innerW + padR;
-  const height = 278;
+  const height = expanded ? 450 : 278;
   const plotH = height - padT - padB;
+  const tickFont = expanded ? 11.5 : 10;
+  const xFont = expanded ? 11 : 9;
+  const gridSteps = expanded ? 5 : 4;
 
   const yScale = (val) => padT + plotH - (Math.max(0, val) / yMax) * plotH;
 
@@ -149,9 +153,9 @@ export function renderLengthChart({
     svg.appendChild(
       svgEl("line", {
         x1: padL,
-        y1: 13,
-        x2: padL + 22,
-        y2: 13,
+        y1: expanded ? 16 : 13,
+        x2: padL + 24,
+        y2: expanded ? 16 : 13,
         stroke: "var(--chart-baseline)",
         "stroke-width": 1.75,
         "stroke-dasharray": "5 3",
@@ -161,11 +165,11 @@ export function renderLengthChart({
       svgEl(
         "text",
         {
-          x: padL + 28,
-          y: 17,
+          x: padL + 30,
+          y: expanded ? 20 : 17,
           "text-anchor": "start",
           fill: "var(--chart-baseline)",
-          "font-size": 10.5,
+          "font-size": expanded ? 12 : 10.5,
           "font-weight": 600,
           "font-family": "var(--font-mono)",
         },
@@ -174,9 +178,9 @@ export function renderLengthChart({
     );
   }
 
-  // Horizontal grid lines (4 ticks)
-  for (let i = 0; i <= 4; i++) {
-    const val = (yMax / 4) * i;
+  // Horizontal grid lines
+  for (let i = 0; i <= gridSteps; i++) {
+    const val = (yMax / gridSteps) * i;
     const y = yScale(val);
     svg.appendChild(
       svgEl("line", {
@@ -196,7 +200,7 @@ export function renderLengthChart({
           y: y + 4,
           "text-anchor": "end",
           fill: "var(--ink-muted)",
-          "font-size": 10,
+          "font-size": tickFont,
           "font-family": "var(--font-mono)",
         },
         val >= 1000 ? `${(val / 1000).toFixed(1)}k` : String(Math.round(val))
@@ -220,7 +224,7 @@ export function renderLengthChart({
   }
 
   const step = innerW / observations.length;
-  const barW = Math.max(8, Math.min(18, step * 0.62));
+  const barW = Math.max(8, Math.min(expanded ? 28 : 18, step * 0.62));
   let prevTech = null;
   const techSpans = [];
 
@@ -250,6 +254,7 @@ export function renderLengthChart({
 
   // Bars & angled collision-free X tick labels
   let anomalousCount = 0;
+  const expandedDropGroups = [];
   observations.forEach((obs, idx) => {
     const len = Number(obs.response?.response_length || 0);
     const delta = len - baseLen;
@@ -270,6 +275,35 @@ export function renderLengthChart({
     const x = cx - barW / 2;
     const y = yScale(len);
     const h = Math.max(2, padT + plotH - y);
+
+    if (expanded) {
+      if (isUnionHit) {
+        svg.appendChild(
+          svgEl(
+            "text",
+            {
+              x: cx,
+              y: Math.max(padT + 12, y - 7),
+              "text-anchor": "middle",
+              fill: "var(--chart-union)",
+              "font-size": 11,
+              "font-weight": 600,
+              "font-family": "var(--font-mono)",
+            },
+            fmtBytes(len)
+          )
+        );
+      } else if (isErrHit || isLargeDrop) {
+        const last = expandedDropGroups[expandedDropGroups.length - 1];
+        if (last && last.end === idx - 1 && Math.abs(last.len - len) <= 30) {
+          last.end = idx;
+          last.count += 1;
+          last.maxLen = Math.max(last.maxLen, len);
+        } else {
+          expandedDropGroups.push({ start: idx, end: idx, len, maxLen: len, count: 1 });
+        }
+      }
+    }
 
     const g = svgEl("g", {
       class: "chart-bar-hit",
@@ -322,11 +356,11 @@ export function renderLengthChart({
 
     svg.appendChild(g);
 
-    // Rotated -40deg labels prevent horizontal text overlap
-    const labelEvery = observations.length > 36 ? 2 : 1;
+    // Rotated labels prevent horizontal text overlap
+    const labelEvery = expanded ? 1 : observations.length > 36 ? 2 : 1;
     if (idx % labelEvery === 0 || isUnionHit || isErrHit) {
       const lx = cx + 2;
-      const ly = padT + plotH + 12;
+      const ly = padT + plotH + (expanded ? 15 : 12);
       svg.appendChild(
         svgEl(
           "text",
@@ -334,9 +368,9 @@ export function renderLengthChart({
             x: lx,
             y: ly,
             "text-anchor": "end",
-            transform: `rotate(-40 ${lx} ${ly})`,
+            transform: `rotate(-38 ${lx} ${ly})`,
             fill: isUnionHit || isErrHit ? "var(--ink)" : "var(--ink-muted)",
-            "font-size": 9,
+            "font-size": xFont,
             "font-weight": isUnionHit || isErrHit ? 600 : 400,
             "font-family": "var(--font-mono)",
           },
@@ -345,6 +379,30 @@ export function renderLengthChart({
       );
     }
   });
+
+  // In expanded mode, place grouped numeric labels over error/drop clusters cleanly
+  if (expanded) {
+    for (const grp of expandedDropGroups) {
+      const midX = padL + ((grp.start + grp.end + 1) / 2) * step;
+      const y = Math.max(padT + 14, yScale(grp.maxLen) - 8);
+      const suffix = grp.count > 1 ? ` (×${grp.count})` : "";
+      svg.appendChild(
+        svgEl(
+          "text",
+          {
+            x: Math.min(width - padR - 28, Math.max(padL + 28, midX)),
+            y,
+            "text-anchor": "middle",
+            fill: "var(--chart-error)",
+            "font-size": 10.5,
+            "font-weight": 600,
+            "font-family": "var(--font-mono)",
+          },
+          `${fmtBytes(grp.len)}${suffix}`
+        )
+      );
+    }
+  }
 
   // Baseline dashed reference line
   if (baseLen > 0) {
@@ -356,13 +414,13 @@ export function renderLengthChart({
         x2: width - padR,
         y2: baseY,
         stroke: "var(--chart-baseline)",
-        "stroke-width": 1.5,
+        "stroke-width": expanded ? 1.75 : 1.5,
         "stroke-dasharray": "5 3",
       })
     );
   }
 
-  drawTechniqueBrackets(svg, techSpans, padL, step, padT + plotH, height);
+  drawTechniqueBrackets(svg, techSpans, padL, step, padT + plotH, height, expanded ? 12 : 10);
 
   container.appendChild(svg);
   summaryEl.textContent = `Nền ${fmtBytes(baseLen)} / ${anomalousCount} mẫu dị biệt`;
@@ -384,6 +442,7 @@ export function renderTimingChart({
   evidenceSummary,
   defaultThreshold,
   onSelectObservation,
+  expanded = false,
 }) {
   container.replaceChildren();
   if (!observations || observations.length === 0) {
@@ -409,15 +468,18 @@ export function renderTimingChart({
     ? Math.max(maxObserved, threshold) * 1.22
     : Math.max(maxObserved * 1.35, 0.02);
 
-  const minBarSpace = 24;
-  const padL = 56;
-  const padR = 16;
-  const padT = 32;
-  const padB = 74;
-  const innerW = Math.max(520, observations.length * minBarSpace);
+  const minBarSpace = expanded ? 38 : 24;
+  const padL = expanded ? 68 : 56;
+  const padR = expanded ? 24 : 16;
+  const padT = expanded ? 40 : 32;
+  const padB = expanded ? 96 : 74;
+  const innerW = Math.max(expanded ? 980 : 520, observations.length * minBarSpace);
   const width = padL + innerW + padR;
-  const height = 278;
+  const height = expanded ? 450 : 278;
   const plotH = height - padT - padB;
+  const tickFont = expanded ? 11.5 : 10;
+  const xFont = expanded ? 11 : 9;
+  const gridSteps = expanded ? 5 : 4;
 
   const yScale = (val) => padT + plotH - (Math.min(yMax, Math.max(0, val)) / yMax) * plotH;
 
@@ -435,9 +497,9 @@ export function renderTimingChart({
   svg.appendChild(
     svgEl("line", {
       x1: padL,
-      y1: 13,
-      x2: padL + 22,
-      y2: 13,
+      y1: expanded ? 16 : 13,
+      x2: padL + 24,
+      y2: expanded ? 16 : 13,
       stroke: "var(--chart-timing)",
       "stroke-width": 1.75,
       "stroke-dasharray": "6 3",
@@ -447,11 +509,11 @@ export function renderTimingChart({
     svgEl(
       "text",
       {
-        x: padL + 28,
-        y: 17,
+        x: padL + 30,
+        y: expanded ? 20 : 17,
         "text-anchor": "start",
         fill: showThresholdInAxis ? "var(--chart-timing)" : "var(--ink-muted)",
-        "font-size": 10.5,
+        "font-size": expanded ? 12 : 10.5,
         "font-weight": 600,
         "font-family": "var(--font-mono)",
       },
@@ -462,8 +524,8 @@ export function renderTimingChart({
   );
 
   // Horizontal grid lines
-  for (let i = 0; i <= 4; i++) {
-    const val = (yMax / 4) * i;
+  for (let i = 0; i <= gridSteps; i++) {
+    const val = (yMax / gridSteps) * i;
     const y = yScale(val);
     svg.appendChild(
       svgEl("line", {
@@ -483,7 +545,7 @@ export function renderTimingChart({
           y: y + 4,
           "text-anchor": "end",
           fill: "var(--ink-muted)",
-          "font-size": 10,
+          "font-size": tickFont,
           "font-family": "var(--font-mono)",
         },
         yMax >= 0.5 ? `${val.toFixed(2)}s` : `${(val * 1000).toFixed(0)}ms`
@@ -492,7 +554,7 @@ export function renderTimingChart({
   }
 
   const step = innerW / observations.length;
-  const barW = Math.max(8, Math.min(18, step * 0.62));
+  const barW = Math.max(8, Math.min(expanded ? 28 : 18, step * 0.62));
   let prevTech = null;
   const techSpans = [];
 
@@ -600,10 +662,10 @@ export function renderTimingChart({
 
     svg.appendChild(g);
 
-    const labelEvery = observations.length > 36 ? 2 : 1;
+    const labelEvery = expanded ? 1 : observations.length > 36 ? 2 : 1;
     if (idx % labelEvery === 0 || isUnusual) {
       const lx = cx + 2;
-      const ly = padT + plotH + 12;
+      const ly = padT + plotH + (expanded ? 15 : 12);
       svg.appendChild(
         svgEl(
           "text",
@@ -611,9 +673,9 @@ export function renderTimingChart({
             x: lx,
             y: ly,
             "text-anchor": "end",
-            transform: `rotate(-40 ${lx} ${ly})`,
+            transform: `rotate(-38 ${lx} ${ly})`,
             fill: isUnusual ? "var(--ink)" : "var(--ink-muted)",
-            "font-size": 9,
+            "font-size": xFont,
             "font-weight": isUnusual ? 600 : 400,
             "font-family": "var(--font-mono)",
           },
@@ -629,9 +691,9 @@ export function renderTimingChart({
     const peakMax = Math.max(...grp.values);
     const sorted = [...grp.values].sort((a, b) => a - b);
     const med = sorted[Math.floor(sorted.length / 2)];
-    const y = Math.max(padT + 10, yScale(peakMax) - 6);
+    const y = Math.max(padT + 12, yScale(peakMax) - 7);
     const suffix = grp.values.length > 1 ? ` (×${grp.values.length})` : "";
-    const clampedX = Math.min(width - padR - 26, Math.max(padL + 26, midX));
+    const clampedX = Math.min(width - padR - 32, Math.max(padL + 32, midX));
     svg.appendChild(
       svgEl(
         "text",
@@ -640,7 +702,7 @@ export function renderTimingChart({
           y,
           "text-anchor": "middle",
           fill: "var(--chart-timing)",
-          "font-size": 9.5,
+          "font-size": expanded ? 11.5 : 9.5,
           "font-weight": 600,
           "font-family": "var(--font-mono)",
         },
@@ -658,7 +720,7 @@ export function renderTimingChart({
       x2: width - padR,
       y2: baseY,
       stroke: "var(--chart-baseline)",
-      "stroke-width": 1.25,
+      "stroke-width": expanded ? 1.5 : 1.25,
       "stroke-dasharray": "4 3",
     })
   );
@@ -673,13 +735,13 @@ export function renderTimingChart({
         x2: width - padR,
         y2: thY,
         stroke: "var(--chart-timing)",
-        "stroke-width": 1.5,
+        "stroke-width": expanded ? 1.75 : 1.5,
         "stroke-dasharray": "6 3",
       })
     );
   }
 
-  drawTechniqueBrackets(svg, techSpans, padL, step, padT + plotH, height);
+  drawTechniqueBrackets(svg, techSpans, padL, step, padT + plotH, height, expanded ? 12 : 10);
 
   container.appendChild(svg);
   summaryEl.textContent = `Nền ${fmtMsOrSec(baseMed)} / Ngưỡng ${fmtMsOrSec(threshold)}`;
@@ -687,6 +749,50 @@ export function renderTimingChart({
     exceededCount > 0
       ? `Có ${exceededCount} mẫu vượt ngưỡng ${fmtMsOrSec(threshold)} (chỉ giám sát độ trễ ở V1, không tự kết luận time-based SQLi).`
       : `Không có mẫu nào vượt ngưỡng độ trễ ${fmtMsOrSec(threshold)}. Đỉnh đo được: ${fmtMsOrSec(maxObserved)}.`;
+}
+
+/**
+ * Export an SVG chart with resolved theme tokens so it opens crisply standalone in Word/PowerPoint/browsers.
+ */
+export function exportStandaloneSvg(svgNode, filename) {
+  if (!svgNode) return;
+  const computed = getComputedStyle(document.documentElement);
+  const resolveVar = (val) =>
+    val.replace(/var\((--[a-zA-Z0-9-]+)\)/g, (_, name) => computed.getPropertyValue(name).trim() || "#666666");
+
+  const clone = svgNode.cloneNode(true);
+  clone.setAttribute("xmlns", SVG_NS);
+  const bg = computed.getPropertyValue("--surface").trim() || "#ffffff";
+  const vb = (clone.getAttribute("viewBox") || "0 0 1000 450").split(/\s+/);
+  const bgRect = svgEl("rect", {
+    x: vb[0] || 0,
+    y: vb[1] || 0,
+    width: vb[2] || 1000,
+    height: vb[3] || 450,
+    fill: bg,
+  });
+  clone.insertBefore(bgRect, clone.firstChild);
+
+  const attrsToResolve = ["fill", "stroke", "font-family"];
+  for (const el of [clone, ...clone.querySelectorAll("*")]) {
+    for (const attr of attrsToResolve) {
+      const raw = el.getAttribute(attr);
+      if (raw && raw.includes("var(")) {
+        el.setAttribute(attr, resolveVar(raw));
+      }
+    }
+  }
+
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(clone)}`;
+  const blob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 /**

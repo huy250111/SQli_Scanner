@@ -143,8 +143,24 @@
               <div class="charts-grid">
                 <div class="chart-panel">
                   <div class="chart-head">
-                    <h3 class="chart-title">Độ dài phản hồi so với mốc Baseline (Bytes)</h3>
-                    <span id="length-chart-summary" class="chart-summary mono"></span>
+                    <div class="chart-head-text">
+                      <h3 class="chart-title">Độ dài phản hồi so với mốc Baseline (Bytes)</h3>
+                      <span id="length-chart-summary" class="chart-summary mono"></span>
+                    </div>
+                    <button
+                      id="btn-expand-length"
+                      type="button"
+                      class="btn btn-quiet btn-sm chart-expand-btn"
+                      aria-label="Phóng to toàn màn biểu đồ độ dài phản hồi"
+                    >
+                      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                        <polyline points="10,2 14,2 14,6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                        <polyline points="6,14 2,14 2,10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                        <line x1="14" y1="2" x2="9.5" y2="6.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                        <line x1="2" y1="14" x2="6.5" y2="9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                      </svg>
+                      <span>Phóng to</span>
+                    </button>
                   </div>
                   <div id="length-chart-container" class="chart-canvas"></div>
                   <div id="length-chart-readout" class="chart-readout mono" aria-live="polite">
@@ -154,8 +170,24 @@
 
                 <div class="chart-panel">
                   <div class="chart-head">
-                    <h3 class="chart-title">Độ trễ phản hồi và Ngưỡng Timing</h3>
-                    <span id="timing-chart-summary" class="chart-summary mono"></span>
+                    <div class="chart-head-text">
+                      <h3 class="chart-title">Độ trễ phản hồi và Ngưỡng Timing</h3>
+                      <span id="timing-chart-summary" class="chart-summary mono"></span>
+                    </div>
+                    <button
+                      id="btn-expand-timing"
+                      type="button"
+                      class="btn btn-quiet btn-sm chart-expand-btn"
+                      aria-label="Phóng to toàn màn biểu đồ độ trễ phản hồi"
+                    >
+                      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                        <polyline points="10,2 14,2 14,6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                        <polyline points="6,14 2,14 2,10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                        <line x1="14" y1="2" x2="9.5" y2="6.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                        <line x1="2" y1="14" x2="6.5" y2="9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                      </svg>
+                      <span>Phóng to</span>
+                    </button>
                   </div>
                   <div id="timing-chart-container" class="chart-canvas"></div>
                   <div id="timing-chart-readout" class="chart-readout mono" aria-live="polite">
@@ -373,6 +405,30 @@
       </div>
     </section>
   </main>
+
+  <dialog id="chart-modal" class="chart-modal" aria-labelledby="chart-modal-title">
+    <div class="chart-modal-shell">
+      <header class="chart-modal-header">
+        <div class="chart-modal-heading">
+          <h2 id="chart-modal-title" class="chart-modal-title">Biểu đồ phóng to</h2>
+          <span id="chart-modal-summary" class="chart-summary mono"></span>
+        </div>
+        <div class="chart-modal-actions">
+          <div class="chart-legend" aria-label="Chú giải màu biểu đồ">
+            <span class="legend-item"><span class="swatch swatch-normal" aria-hidden="true"></span>Bình thường</span>
+            <span class="legend-item"><span class="swatch swatch-error" aria-hidden="true"></span>Lỗi / Dị biệt mạnh</span>
+            <span class="legend-item"><span class="swatch swatch-union" aria-hidden="true"></span>Canary UNION</span>
+            <span class="legend-item"><span class="swatch swatch-timing" aria-hidden="true"></span>Vượt ngưỡng độ trễ</span>
+          </div>
+          <button id="btn-export-chart-svg" type="button" class="btn btn-secondary btn-sm">Tải SVG</button>
+          <button id="btn-close-chart-modal" type="button" class="btn btn-primary btn-sm">Đóng</button>
+        </div>
+      </header>
+
+      <div id="chart-modal-canvas" class="chart-modal-canvas"></div>
+      <div id="chart-modal-readout" class="chart-readout chart-modal-readout mono" aria-live="polite"></div>
+    </div>
+  </dialog>
 
   <script type="module" src="/static/app.js"></script>
 </body>

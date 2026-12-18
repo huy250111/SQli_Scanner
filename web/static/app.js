@@ -1,4 +1,9 @@
-import { createStatusGlyph, renderLengthChart, renderTimingChart } from "/static/charts.js";
+import {
+  createStatusGlyph,
+  exportStandaloneSvg,
+  renderLengthChart,
+  renderTimingChart,
+} from "/static/charts.js";
 
 const STATUS_LABELS = {
   likely: "Có khả năng (likely)",
@@ -34,6 +39,7 @@ const state = {
   pickedCookieText: null,
   pickedCookieName: null,
   useProjectCookieFile: null,
+  activeModalChart: null,
 };
 
 // ==================== DOM REFS ====================
@@ -77,9 +83,18 @@ const els = {
   lengthChartContainer: document.getElementById("length-chart-container"),
   lengthChartSummary: document.getElementById("length-chart-summary"),
   lengthChartReadout: document.getElementById("length-chart-readout"),
+  btnExpandLength: document.getElementById("btn-expand-length"),
   timingChartContainer: document.getElementById("timing-chart-container"),
   timingChartSummary: document.getElementById("timing-chart-summary"),
   timingChartReadout: document.getElementById("timing-chart-readout"),
+  btnExpandTiming: document.getElementById("btn-expand-timing"),
+  chartModal: document.getElementById("chart-modal"),
+  chartModalTitle: document.getElementById("chart-modal-title"),
+  chartModalSummary: document.getElementById("chart-modal-summary"),
+  chartModalCanvas: document.getElementById("chart-modal-canvas"),
+  chartModalReadout: document.getElementById("chart-modal-readout"),
+  btnExportChartSvg: document.getElementById("btn-export-chart-svg"),
+  btnCloseChartModal: document.getElementById("btn-close-chart-modal"),
 
   techFilterGroup: document.getElementById("tech-filter-group"),
   obsSearch: document.getElementById("obs-search"),
@@ -748,23 +763,25 @@ function renderVerdictAndSignals(summary, baseline, defaultThreshold) {
   }
 }
 
+function focusObservationInTable(idx, summary, baseline, defaultThreshold) {
+  const obs = summary.observations || [];
+  state.highlightedObsIdx = idx;
+  state.expandedObsIndices.add(idx);
+  const targetObs = obs[idx];
+  if (targetObs && state.techFilter !== "all" && state.techFilter !== targetObs.technique) {
+    state.techFilter = "all";
+    renderTechFilters(obs);
+  }
+  renderObservationsTable(summary, baseline, defaultThreshold);
+  const row = els.obsTableBody.querySelector(`tr[data-obs-index="${idx}"]`);
+  if (row) {
+    row.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+}
+
 function renderChartsForSummary(summary, baseline, defaultThreshold) {
   const obs = summary.observations || [];
-  const selectObs = (idx) => {
-    state.highlightedObsIdx = idx;
-    state.expandedObsIndices.add(idx);
-    // Reset tech filter if the clicked observation is hidden by current filter
-    const targetObs = obs[idx];
-    if (targetObs && state.techFilter !== "all" && state.techFilter !== targetObs.technique) {
-      state.techFilter = "all";
-      renderTechFilters(obs);
-    }
-    renderObservationsTable(summary, baseline, defaultThreshold);
-    const row = els.obsTableBody.querySelector(`tr[data-obs-index="${idx}"]`);
-    if (row) {
-      row.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
-  };
+  const selectObs = (idx) => focusObservationInTable(idx, summary, baseline, defaultThreshold);
 
   renderLengthChart({
     container: els.lengthChartContainer,
@@ -786,6 +803,62 @@ function renderChartsForSummary(summary, baseline, defaultThreshold) {
     defaultThreshold,
     onSelectObservation: selectObs,
   });
+
+  if (els.chartModal.open && state.activeModalChart) {
+    renderExpandedChartInModal(state.activeModalChart);
+  }
+}
+
+function renderExpandedChartInModal(kind) {
+  const detail = state.activeDetail;
+  if (!detail || !detail.report) return;
+  const summaries = detail.report.summaries || [];
+  const summary = summaries[state.activeParamIndex];
+  if (!summary) return;
+  const baseline = detail.report.baseline || {};
+  const obs = summary.observations || [];
+  const paramSuffix = summary.parameter ? ` (tham số ${summary.parameter})` : "";
+
+  const onSelectFromModal = (idx) => {
+    els.chartModal.close();
+    focusObservationInTable(idx, summary, baseline, detail.timing_threshold_default);
+  };
+
+  if (kind === "length") {
+    els.chartModalTitle.textContent = `Độ dài phản hồi so với mốc Baseline (Bytes)${paramSuffix}`;
+    renderLengthChart({
+      container: els.chartModalCanvas,
+      summaryEl: els.chartModalSummary,
+      readoutEl: els.chartModalReadout,
+      observations: obs,
+      baseline,
+      evidenceSummary: summary.evidence_summary,
+      onSelectObservation: onSelectFromModal,
+      expanded: true,
+    });
+  } else {
+    els.chartModalTitle.textContent = `Độ trễ phản hồi và Ngưỡng Timing${paramSuffix}`;
+    renderTimingChart({
+      container: els.chartModalCanvas,
+      summaryEl: els.chartModalSummary,
+      readoutEl: els.chartModalReadout,
+      observations: obs,
+      baseline,
+      evidenceSummary: summary.evidence_summary,
+      defaultThreshold: detail.timing_threshold_default,
+      onSelectObservation: onSelectFromModal,
+      expanded: true,
+    });
+  }
+}
+
+function openChartModal(kind) {
+  if (!state.activeDetail) return;
+  state.activeModalChart = kind;
+  renderExpandedChartInModal(kind);
+  if (!els.chartModal.open) {
+    els.chartModal.showModal();
+  }
 }
 
 function renderTechFilters(observations) {
@@ -1392,6 +1465,24 @@ function bindEvents() {
   });
 
   els.btnPrintReport.addEventListener("click", () => window.print());
+  els.btnExpandLength.addEventListener("click", () => openChartModal("length"));
+  els.btnExpandTiming.addEventListener("click", () => openChartModal("timing"));
+  els.btnCloseChartModal.addEventListener("click", () => els.chartModal.close());
+  els.chartModal.addEventListener("close", () => {
+    state.activeModalChart = null;
+  });
+  els.chartModal.addEventListener("click", (ev) => {
+    if (ev.target === els.chartModal) {
+      els.chartModal.close();
+    }
+  });
+  els.btnExportChartSvg.addEventListener("click", () => {
+    const svgNode = els.chartModalCanvas.querySelector("svg");
+    if (!svgNode) return;
+    const baseName = (state.selectedFilename || "scan_report").replace(/\.json$/i, "");
+    const suffix = state.activeModalChart === "timing" ? "timing" : "response_length";
+    exportStandaloneSvg(svgNode, `${baseName}_${suffix}.svg`);
+  });
 
   els.obsSearch.addEventListener("input", () => {
     state.searchQuery = els.obsSearch.value;
