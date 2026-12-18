@@ -863,8 +863,10 @@ function renderObservationsTable(summary, baseline, defaultThreshold) {
 
     const tdId = document.createElement("td");
     tdId.dataset.label = "Mã kiểm tra";
-    tdId.className = "mono";
-    tdId.textContent = obs.iteration > 1 ? `${obs.test_id} (#${obs.iteration})` : obs.test_id;
+    tdId.className = "mono obs-id-cell";
+    const idText = obs.iteration > 1 ? `${obs.test_id} #${obs.iteration}` : obs.test_id;
+    tdId.textContent = idText;
+    tdId.title = idText;
 
     const tdPayload = document.createElement("td");
     tdPayload.dataset.label = "Payload";
