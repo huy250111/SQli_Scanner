@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True) # => tạo xong thì không thể sửa True
 class ErrorCase:
     test_id: str
     name: str

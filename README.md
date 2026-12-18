@@ -157,6 +157,16 @@ python3 main.py \
   --output-dir ./results
 ```
 
+### 4. Khởi chạy Giao diện Web trực quan (`web_ui.py`)
+
+Công cụ cung cấp sẵn giao diện web cục bộ hoạt động hoàn toàn ngoại tuyến (không cần cài thêm thư viện Python ngoài `requests`) để xem báo cáo trực quan từ `results/`, nạp tệp JSON cục bộ và chạy `--dry-run` / quét đầy đủ:
+
+```bash
+python3 web_ui.py --port 8765
+```
+
+Truy cập `http://127.0.0.1:8765` (thêm `--no-open` nếu không muốn tự mở trình duyệt). Giao diện chỉ lắng nghe trên `127.0.0.1` mặc định và giữ nguyên toàn bộ cơ chế kiểm soát phạm vi lab, che header nhạy cảm và không hiển thị nội dung tệp cookie.
+
 ### Tham số dòng lệnh (CLI Options)
 
 | Tùy chọn | Bắt buộc | Mặc định | Mô tả |

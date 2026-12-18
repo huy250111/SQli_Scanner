@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SQli_Scanner: Báo cáo trực quan &amp; Kiểm thử Lab</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Chuyển tới nội dung chính</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <svg class="brand-mark" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="2" y="3" width="20" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="1.75"/>
+          <line x1="2" y1="13" x2="22" y2="13" stroke="currentColor" stroke-width="1.25" stroke-dasharray="3 2"/>
+          <polyline points="5,16 9,10 13,15 17,7 20,12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div class="brand-text">
+          <span class="brand-name">SQli_Scanner</span>
+          <span class="brand-sub">Đối chứng Baseline &amp; Sàng lọc Lab V1</span>
+        </div>
+      </div>
+
+      <nav class="primary-nav" aria-label="Điều hướng chính">
+        <a id="nav-report" class="nav-link" href="?view=report" aria-current="page">Báo cáo trực quan</a>
+        <a id="nav-scan" class="nav-link" href="?view=scan">Chạy quét mới</a>
+      </nav>
+
+      <div class="topbar-actions">
+        <span id="scope-pill" class="scope-tag" title="Phạm vi bảo vệ từ config.py">GET / RFC 1918</span>
+        <button id="theme-toggle" type="button" class="btn btn-quiet" aria-label="Chuyển đổi giao diện sáng và tối">
+          <span id="theme-toggle-label">Giao diện tối</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="app-shell">
+    <!-- ==================== REPORT WORKSPACE ==================== -->
+    <section id="view-report" class="view-section" aria-label="Không gian báo cáo trực quan">
+      <div class="report-layout">
+        <aside class="history-rail" aria-label="Danh sách phiên quét đã lưu">
+          <div class="rail-header">
+            <h2 class="rail-title">Phiên quét đã lưu</h2>
+            <div class="rail-controls">
+              <button id="btn-refresh-reports" type="button" class="btn btn-quiet btn-sm" aria-label="Tải lại danh sách báo cáo">Làm mới</button>
+              <button id="btn-open-local" type="button" class="btn btn-secondary btn-sm">Mở JSON</button>
+              <input id="local-json-input" type="file" accept=".json,application/json" class="sr-only">
+            </div>
+          </div>
+
+          <div id="rail-meta" class="rail-meta">Đang tải danh sách...</div>
+          <div id="history-list" class="history-list" role="list"></div>
+        </aside>
+
+        <div id="report-stage" class="report-stage" aria-live="polite">
+          <div id="report-state-box" class="state-box">
+            <p class="state-title">Đang nạp báo cáo từ thư mục results/</p>
+            <p class="state-desc">Vui lòng đợi trong giây lát.</p>
+          </div>
+
+          <article id="report-sheet" class="report-sheet" hidden>
+            <header class="sheet-header">
+              <div class="sheet-heading">
+                <h1 id="report-target" class="sheet-title">Báo cáo quét</h1>
+                <div class="sheet-meta-row">
+                  <span id="report-file-label" class="mono"></span>
+                  <span class="meta-sep" aria-hidden="true">/</span>
+                  <time id="report-time-label"></time>
+                  <span id="report-source-tag" class="source-tag" hidden>Tệp cục bộ</span>
+                </div>
+              </div>
+              <div class="sheet-actions">
+                <a id="btn-download-json" class="btn btn-secondary btn-sm" href="#" download>Tải JSON</a>
+                <a id="btn-download-csv" class="btn btn-secondary btn-sm" href="#" download>Tải CSV</a>
+                <button id="btn-print-report" type="button" class="btn btn-primary btn-sm">In báo cáo</button>
+              </div>
+            </header>
+
+            <!-- Parameter selector (only visible if >1 param) -->
+            <div id="param-tabs" class="param-tabs" role="tablist" aria-label="Chọn tham số đã kiểm tra" hidden></div>
+
+            <!-- Verdict & 4-Technique Signal Matrix -->
+            <section class="sheet-block verdict-block" aria-labelledby="verdict-heading">
+              <div class="verdict-top">
+                <div class="verdict-identity">
+                  <h2 id="verdict-heading" class="block-heading">Kết luận sàng lọc tham số</h2>
+                  <div class="verdict-headline">
+                    <span class="param-label">Tham số</span>
+                    <code id="active-param-name" class="param-code">id</code>
+                    <span id="active-status-badge" class="status-badge"></span>
+                  </div>
+                </div>
+                <div id="verdict-obs-count" class="verdict-obs-count mono"></div>
+              </div>
+
+              <div id="manual-verify-notice" class="callout callout-warn" hidden>
+                <strong>Yêu cầu kiểm chứng thủ công:</strong> Kết quả ở mức sàng lọc hỗ trợ phân tích (V1 không khai thác dữ liệu CSDL). Cần xác minh lại bằng tay trên môi trường lab trước khi kết luận cuối cùng.
+              </div>
+
+              <ul id="confidence-notes-list" class="notes-list"></ul>
+
+              <div class="signal-table-wrap">
+                <table class="signal-table">
+                  <caption class="sr-only">Tổng hợp tín hiệu theo 4 nhóm kỹ thuật kiểm tra</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Nhóm kiểm tra</th>
+                      <th scope="col">Số mẫu</th>
+                      <th scope="col">Tín hiệu ghi nhận</th>
+                      <th scope="col">Đánh giá chi tiết</th>
+                    </tr>
+                  </thead>
+                  <tbody id="signal-matrix-body"></tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- Baseline Reference Band -->
+            <section class="sheet-block" aria-labelledby="baseline-heading">
+              <div class="block-header-row">
+                <h2 id="baseline-heading" class="block-heading">Thông số mẫu nền (Baseline)</h2>
+                <span id="baseline-stability-badge" class="status-badge"></span>
+              </div>
+              <dl id="baseline-metrics" class="metric-strip"></dl>
+              <div id="baseline-similarity-wrap" class="similarity-strip"></div>
+            </section>
+
+            <!-- Visual SVG Charts -->
+            <section class="sheet-block charts-section" aria-labelledby="charts-heading">
+              <div class="block-header-row">
+                <h2 id="charts-heading" class="block-heading">Biểu đồ đối chứng phản hồi</h2>
+                <div class="chart-legend" aria-label="Chú giải màu biểu đồ">
+                  <span class="legend-item"><span class="swatch swatch-normal" aria-hidden="true"></span>Bình thường</span>
+                  <span class="legend-item"><span class="swatch swatch-error" aria-hidden="true"></span>Lỗi / Dị biệt mạnh</span>
+                  <span class="legend-item"><span class="swatch swatch-union" aria-hidden="true"></span>Canary UNION</span>
+                  <span class="legend-item"><span class="swatch swatch-timing" aria-hidden="true"></span>Vượt ngưỡng độ trễ</span>
+                </div>
+              </div>
+
+              <div class="charts-grid">
+                <div class="chart-panel">
+                  <div class="chart-head">
+                    <h3 class="chart-title">Độ dài phản hồi so với mốc Baseline (Bytes)</h3>
+                    <span id="length-chart-summary" class="chart-summary mono"></span>
+                  </div>
+                  <div id="length-chart-container" class="chart-canvas"></div>
+                  <div id="length-chart-readout" class="chart-readout mono" aria-live="polite">
+                    Chọn hoặc di chuột qua một cột để xem chi tiết mẫu thử.
+                  </div>
+                </div>
+
+                <div class="chart-panel">
+                  <div class="chart-head">
+                    <h3 class="chart-title">Độ trễ phản hồi và Ngưỡng Timing</h3>
+                    <span id="timing-chart-summary" class="chart-summary mono"></span>
+                  </div>
+                  <div id="timing-chart-container" class="chart-canvas"></div>
+                  <div id="timing-chart-readout" class="chart-readout mono" aria-live="polite">
+                    Chọn hoặc di chuột qua một cột để xem độ trễ và độ lệch so với nền.
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Detailed Observations Table -->
+            <section class="sheet-block" aria-labelledby="obs-heading">
+              <div class="obs-toolbar">
+                <h2 id="obs-heading" class="block-heading">Bảng quan sát chi tiết</h2>
+                <div class="obs-filters">
+                  <div id="tech-filter-group" class="filter-group" role="group" aria-label="Lọc theo kỹ thuật"></div>
+                  <div class="search-field">
+                    <label for="obs-search" class="sr-only">Tìm theo mã kiểm tra hoặc payload</label>
+                    <input id="obs-search" type="search" class="input input-sm" placeholder="Lọc mã ca hoặc payload...">
+                  </div>
+                </div>
+              </div>
+
+              <div class="table-wrap">
+                <table class="obs-table">
+                  <colgroup>
+                    <col class="col-tech">
+                    <col class="col-id">
+                    <col class="col-payload">
+                    <col class="col-http">
+                    <col class="col-len">
+                    <col class="col-time">
+                    <col class="col-action">
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th scope="col">Kỹ thuật</th>
+                      <th scope="col">Mã kiểm tra</th>
+                      <th scope="col">Payload</th>
+                      <th scope="col">HTTP</th>
+                      <th scope="col" class="num">Độ dài (Δ nền)</th>
+                      <th scope="col" class="num">Thời gian</th>
+                      <th scope="col">Chi tiết</th>
+                    </tr>
+                  </thead>
+                  <tbody id="obs-table-body"></tbody>
+                </table>
+              </div>
+              <div id="obs-empty-filter" class="empty-inline" hidden>
+                Không có quan sát nào khớp với bộ lọc hiện tại.
+              </div>
+            </section>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== SCAN RUNNER WORKSPACE ==================== -->
+    <section id="view-scan" class="view-section" aria-label="Khởi chạy phiên quét mới" hidden>
+      <div class="scan-layout">
+        <div class="scan-form-col">
+          <h1 class="sheet-title">Khởi chạy phiên quét Lab</h1>
+          <p class="scan-lead">
+            Thực thi trực tiếp qua pipeline chuẩn của <code>SQli_Scanner</code> (chỉ gửi HTTP GET tuần tự trong ngân sách cố định).
+          </p>
+
+          <form id="scan-form" class="scan-form" novalidate>
+            <div class="field">
+              <label for="scan-url" class="field-label">URL mục tiêu (kèm query string)</label>
+              <input
+                id="scan-url"
+                name="url"
+                type="url"
+                class="input mono"
+                required
+                placeholder="http://192.168.2.129/dvwa/vulnerabilities/sqli/?id=1&amp;Submit=Submit"
+                autocomplete="off"
+              >
+              <p class="field-hint">Phải thuộc dải IP lab RFC 1918 và cổng cho phép trong <code>config.py</code>.</p>
+            </div>
+
+            <div class="field">
+              <span class="field-label">Tham số allowlist được phép kiểm tra</span>
+              <div id="detected-params-box" class="detected-params-box">
+                <span class="muted-note">Nhập URL có query string để tự động tách tham số.</span>
+              </div>
+              <label for="scan-params-manual" class="field-sublabel">Hoặc nhập thủ công (cách nhau bằng dấu phẩy)</label>
+              <input
+                id="scan-params-manual"
+                name="params_manual"
+                type="text"
+                class="input mono"
+                placeholder="id"
+                autocomplete="off"
+              >
+            </div>
+
+            <fieldset class="field fieldset-plain">
+              <legend class="field-label">Chế độ thực thi</legend>
+              <div class="radio-row">
+                <label class="radio-option">
+                  <input type="radio" name="mode" value="dry_run" checked>
+                  <span>
+                    <strong>Kiểm tra Baseline (dry-run)</strong>
+                    <small>Thu thập 3 mẫu nền để kiểm tra kết nối, phiên cookie và độ ổn định trước khi quét.</small>
+                  </span>
+                </label>
+                <label class="radio-option">
+                  <input type="radio" name="mode" value="full">
+                  <span>
+                    <strong>Quét đầy đủ 4 nhóm kỹ thuật</strong>
+                    <small>Chạy tuần tự error, boolean, union, timing rồi xuất báo cáo trực quan vào <code>results/</code>.</small>
+                  </span>
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset class="field fieldset-plain">
+              <legend class="field-label">Cookie phiên (tùy chọn)</legend>
+              <div class="cookie-row">
+                <div class="cookie-file-box">
+                  <label class="cookie-check-label">
+                    <input id="scan-cookie-use-file" type="checkbox">
+                    <span>Chọn tệp cookie trong máy</span>
+                  </label>
+                  <div id="cookie-file-controls" class="cookie-file-controls" hidden>
+                    <input id="scan-cookie-file-input" type="file" accept=".txt,.cookie,text/plain" class="sr-only">
+                    <div class="cookie-file-actions">
+                      <button id="btn-pick-cookie-file" type="button" class="btn btn-secondary btn-sm">Chọn tệp từ máy</button>
+                      <button id="btn-use-project-cookie" type="button" class="btn btn-quiet btn-sm" hidden>Dùng cookie.txt sẵn có</button>
+                      <button id="btn-clear-cookie-file" type="button" class="btn btn-quiet btn-sm" hidden>Bỏ tệp</button>
+                    </div>
+                    <span id="cookie-file-status" class="muted-note mono">Chưa chọn tệp nào.</span>
+                  </div>
+                </div>
+
+                <div class="cookie-direct-box">
+                  <label for="scan-cookie-raw" class="field-sublabel">Hoặc nhập cookie trực tiếp</label>
+                  <div class="cookie-input-group">
+                    <input
+                      id="scan-cookie-raw"
+                      type="password"
+                      class="input mono"
+                      placeholder="PHPSESSID=...; security=low"
+                      autocomplete="off"
+                    >
+                    <button id="btn-toggle-cookie-vis" type="button" class="btn btn-quiet btn-sm" aria-pressed="false">Hiện</button>
+                  </div>
+                </div>
+              </div>
+              <p class="field-hint">Cookie chỉ gửi tới máy chủ quét cục bộ (127.0.0.1), không ghi vào log và luôn được che <code>***REDACTED***</code> trong báo cáo.</p>
+            </fieldset>
+
+            <details class="advanced-box">
+              <summary class="advanced-summary">Tùy chỉnh ngân sách và độ trễ</summary>
+              <div class="advanced-grid">
+                <div class="field">
+                  <label for="scan-max-requests" class="field-label">Ngân sách request tối đa</label>
+                  <input id="scan-max-requests" type="number" min="1" max="500" step="1" value="100" class="input mono">
+                </div>
+                <div class="field">
+                  <label for="scan-delay" class="field-label">Độ trễ giữa request (giây)</label>
+                  <input id="scan-delay" type="number" min="0" max="10" step="0.1" value="0.3" class="input mono">
+                </div>
+                <div class="field">
+                  <label for="scan-timeout" class="field-label">Timeout mỗi request (giây)</label>
+                  <input id="scan-timeout" type="number" min="1" max="60" step="0.5" value="10" class="input mono">
+                </div>
+              </div>
+            </details>
+
+            <div id="scan-error-banner" class="callout callout-error" role="alert" hidden></div>
+
+            <div class="form-actions">
+              <button id="btn-start-scan" type="submit" class="btn btn-primary">Chạy kiểm tra Baseline</button>
+              <button id="btn-cancel-scan" type="button" class="btn btn-danger" hidden>Dừng phiên quét</button>
+            </div>
+          </form>
+        </div>
+
+        <aside class="scan-side-col" aria-label="Phạm vi an toàn và tiến trình quét">
+          <section class="side-panel">
+            <h2 class="block-heading">Tiến trình phiên chạy</h2>
+            <div id="job-status-header" class="job-status-header">
+              <span id="job-state-badge" class="status-badge status-not_tested">Sẵn sàng</span>
+              <span id="job-budget-label" class="mono">0 / 100 request</span>
+            </div>
+            <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="job-progress-bar">
+              <div id="job-progress-fill" class="progress-fill"></div>
+            </div>
+            <ol id="phase-steps" class="phase-steps">
+              <li data-phase="baseline">Baseline</li>
+              <li data-phase="error">Error</li>
+              <li data-phase="boolean">Boolean</li>
+              <li data-phase="union">Union</li>
+              <li data-phase="timing">Timing</li>
+              <li data-phase="report">Báo cáo</li>
+            </ol>
+
+            <div id="dry-run-result-box" class="dry-run-box" hidden></div>
+            <div id="full-scan-result-box" class="full-result-box" hidden></div>
+
+            <div class="event-log-wrap">
+              <h3 class="sub-heading">Nhật ký thực thi</h3>
+              <ul id="job-events-list" class="event-log mono">
+                <li class="muted-note">Chưa có phiên chạy nào trong phiên làm việc này.</li>
+              </ul>
+            </div>
+          </section>
+
+          <section class="side-panel">
+            <h2 class="block-heading">Rào chắn phạm vi đang hiệu lực</h2>
+            <dl id="scope-policy-list" class="policy-list"></dl>
+          </section>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

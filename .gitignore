@@ -21,3 +21,6 @@ logs/*
 cookies*.txt
 
 cookie.txt
+
+.agents
+.specify
