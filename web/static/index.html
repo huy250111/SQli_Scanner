@@ -41,9 +41,12 @@
     <!-- ==================== REPORT WORKSPACE ==================== -->
     <section id="view-report" class="view-section" aria-label="Không gian báo cáo trực quan">
       <div class="report-layout">
-        <aside class="history-rail" aria-label="Danh sách phiên quét đã lưu">
-          <div class="rail-header">
-            <h2 class="rail-title">Phiên quét đã lưu</h2>
+        <section class="history-bar" aria-label="Chọn phiên quét đã lưu">
+          <div class="history-bar-top">
+            <div class="history-bar-heading">
+              <h2 class="rail-title">Phiên quét đã lưu</h2>
+              <span id="rail-meta" class="rail-meta-inline">Đang tải danh sách...</span>
+            </div>
             <div class="rail-controls">
               <button id="btn-refresh-reports" type="button" class="btn btn-quiet btn-sm" aria-label="Tải lại danh sách báo cáo">Làm mới</button>
               <button id="btn-open-local" type="button" class="btn btn-secondary btn-sm">Mở JSON</button>
@@ -51,9 +54,27 @@
             </div>
           </div>
 
-          <div id="rail-meta" class="rail-meta">Đang tải danh sách...</div>
-          <div id="history-list" class="history-list" role="list"></div>
-        </aside>
+          <div id="history-dropdown-wrap" class="history-dropdown-wrap">
+            <button
+              id="history-dropdown-btn"
+              type="button"
+              class="history-trigger"
+              aria-expanded="false"
+              aria-controls="history-dropdown-panel"
+            >
+              <span id="history-trigger-content" class="history-trigger-main">
+                <span class="muted-note">Đang tải danh sách phiên quét...</span>
+              </span>
+              <svg class="history-chevron" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                <polyline points="3.5,6 8,10.5 12.5,6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+
+            <div id="history-dropdown-panel" class="history-dropdown" hidden>
+              <div id="history-list" class="history-list" role="list"></div>
+            </div>
+          </div>
+        </section>
 
         <div id="report-stage" class="report-stage" aria-live="polite">
           <div id="report-state-box" class="state-box">

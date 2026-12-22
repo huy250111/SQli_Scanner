@@ -56,6 +56,10 @@ const els = {
   btnOpenLocal: document.getElementById("btn-open-local"),
   localJsonInput: document.getElementById("local-json-input"),
   railMeta: document.getElementById("rail-meta"),
+  historyDropdownWrap: document.getElementById("history-dropdown-wrap"),
+  historyDropdownBtn: document.getElementById("history-dropdown-btn"),
+  historyTriggerContent: document.getElementById("history-trigger-content"),
+  historyDropdownPanel: document.getElementById("history-dropdown-panel"),
   historyList: document.getElementById("history-list"),
 
   reportStateBox: document.getElementById("report-state-box"),
@@ -157,19 +161,6 @@ function fmtBytes(n) {
   return `${Math.round(Number(n || 0)).toLocaleString("vi-VN")} B`;
 }
 
-function shortEndpoint(targetBase, fallbackName) {
-  if (!targetBase) return fallbackName;
-  try {
-    const u = new URL(targetBase);
-    const parts = u.pathname.split("/").filter(Boolean);
-    if (parts.length === 0) return u.host;
-    if (parts.length <= 2) return `/${parts.join("/")}`;
-    return `${parts[0]}/.../${parts[parts.length - 1]}/`;
-  } catch {
-    return targetBase;
-  }
-}
-
 function fillStatusBadge(el, status, { compact = false, customText = null } = {}) {
   const safeStatus = STATUS_LABELS[status] ? status : "not_tested";
   el.className = `status-badge status-${safeStatus}${compact ? " status-badge-sm" : ""}`;
@@ -194,9 +185,9 @@ async function apiJson(url, options = {}) {
 // ==================== THEME ====================
 
 function getEffectiveTheme() {
-  const stored = localStorage.getItem("sqli_ui_theme");
+  const stored = localStorage.getItem("sqli_ui_theme_v2");
   if (stored === "light" || stored === "dark") return stored;
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  return "light";
 }
 
 function applyTheme(theme) {
@@ -208,7 +199,7 @@ function initTheme() {
   applyTheme(getEffectiveTheme());
   els.themeToggle.addEventListener("click", () => {
     const next = getEffectiveTheme() === "dark" ? "light" : "dark";
-    localStorage.setItem("sqli_ui_theme", next);
+    localStorage.setItem("sqli_ui_theme_v2", next);
     applyTheme(next);
   });
 }
@@ -271,7 +262,64 @@ function showReportState(title, desc, actions = []) {
   }
 }
 
-// ==================== REPORT HISTORY ====================
+// ==================== REPORT HISTORY DROPDOWN ====================
+
+function setHistoryDropdownOpen(open) {
+  els.historyDropdownBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  els.historyDropdownPanel.hidden = !open;
+}
+
+function updateHistoryTrigger() {
+  els.historyTriggerContent.replaceChildren();
+
+  if (state.isLocalReport && state.activeDetail) {
+    const tag = document.createElement("span");
+    tag.className = "source-tag";
+    tag.textContent = "Tệp cục bộ";
+
+    const timeSpan = document.createElement("span");
+    timeSpan.className = "history-time";
+    timeSpan.textContent = fmtDateTime(state.activeDetail.report?.generated_at);
+
+    const urlSpan = document.createElement("span");
+    urlSpan.className = "history-url";
+    urlSpan.textContent = state.activeDetail.target_base || state.activeDetail.filename;
+
+    els.historyTriggerContent.append(tag, timeSpan, urlSpan);
+    return;
+  }
+
+  const activeItem = state.reports.find((r) => r.filename === state.selectedFilename);
+  if (activeItem) {
+    const timeSpan = document.createElement("span");
+    timeSpan.className = "history-time";
+    timeSpan.textContent = fmtDateTime(activeItem.generated_at);
+
+    const urlSpan = document.createElement("span");
+    urlSpan.className = "history-url";
+    urlSpan.textContent = activeItem.target_base || activeItem.filename;
+
+    const right = document.createElement("span");
+    right.className = "history-right";
+    const badge = document.createElement("span");
+    fillStatusBadge(badge, activeItem.overall_status, { compact: true });
+    const obsSpan = document.createElement("span");
+    obsSpan.className = "history-obs";
+    obsSpan.textContent = `${activeItem.total_observations} mẫu`;
+    right.append(badge, obsSpan);
+
+    els.historyTriggerContent.append(timeSpan, urlSpan, right);
+    return;
+  }
+
+  const placeholder = document.createElement("span");
+  placeholder.className = "muted-note";
+  placeholder.textContent =
+    state.reports.length > 0
+      ? "Chọn một phiên quét để xem báo cáo..."
+      : "Chưa có phiên quét nào trong results/";
+  els.historyTriggerContent.appendChild(placeholder);
+}
 
 function renderHistoryList() {
   els.historyList.replaceChildren();
@@ -280,6 +328,8 @@ function renderHistoryList() {
     count > 0
       ? `${count} phiên quét trong results/`
       : "Chưa có tệp báo cáo nào trong results/";
+
+  updateHistoryTrigger();
 
   if (count === 0) {
     const note = document.createElement("p");
@@ -299,31 +349,29 @@ function renderHistoryList() {
       a.setAttribute("aria-current", "true");
     }
 
-    const top = document.createElement("div");
-    top.className = "history-item-top";
+    const timeSpan = document.createElement("span");
+    timeSpan.className = "history-time";
+    timeSpan.textContent = fmtDateTime(item.generated_at);
 
-    const target = document.createElement("span");
-    target.className = "history-target";
-    target.textContent = shortEndpoint(item.target_base, item.filename);
-    target.title = item.target_base || item.filename;
+    const urlSpan = document.createElement("span");
+    urlSpan.className = "history-url";
+    urlSpan.textContent = item.target_base || item.filename;
+    urlSpan.title = `${item.target_base || item.filename} (${item.filename})`;
 
+    const right = document.createElement("span");
+    right.className = "history-right";
     const badge = document.createElement("span");
     fillStatusBadge(badge, item.overall_status, { compact: true });
-    top.append(target, badge);
-
-    const sub = document.createElement("div");
-    sub.className = "history-sub";
-    const timeSpan = document.createElement("span");
-    timeSpan.textContent = fmtDateTime(item.generated_at);
     const obsSpan = document.createElement("span");
-    obsSpan.className = "mono";
+    obsSpan.className = "history-obs";
     obsSpan.textContent = `${item.total_observations} mẫu`;
-    sub.append(timeSpan, obsSpan);
+    right.append(badge, obsSpan);
 
-    a.append(top, sub);
+    a.append(timeSpan, urlSpan, right);
     a.addEventListener("click", (ev) => {
       if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
       ev.preventDefault();
+      setHistoryDropdownOpen(false);
       loadServerReport(item.filename, { pushHistory: true });
     });
     els.historyList.appendChild(a);
@@ -1457,7 +1505,44 @@ function bindEvents() {
   });
 
   els.btnRefreshReports.addEventListener("click", () => fetchReportList());
-  els.btnOpenLocal.addEventListener("click", () => els.localJsonInput.click());
+  els.historyDropdownBtn.addEventListener("click", () => {
+    const isOpen = !els.historyDropdownPanel.hidden;
+    setHistoryDropdownOpen(!isOpen);
+  });
+  els.historyDropdownWrap.addEventListener("keydown", (ev) => {
+    const isOpen = !els.historyDropdownPanel.hidden;
+    if (ev.key === "Escape" && isOpen) {
+      ev.preventDefault();
+      setHistoryDropdownOpen(false);
+      els.historyDropdownBtn.focus();
+      return;
+    }
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      const items = Array.from(els.historyList.querySelectorAll("a.history-item"));
+      if (items.length === 0) return;
+      ev.preventDefault();
+      if (!isOpen) {
+        setHistoryDropdownOpen(true);
+        items[0].focus();
+        return;
+      }
+      const curIdx = items.indexOf(document.activeElement);
+      const nextIdx =
+        ev.key === "ArrowDown"
+          ? (curIdx + 1) % items.length
+          : (curIdx - 1 + items.length) % items.length;
+      items[nextIdx].focus();
+    }
+  });
+  document.addEventListener("click", (ev) => {
+    if (!els.historyDropdownPanel.hidden && !els.historyDropdownWrap.contains(ev.target)) {
+      setHistoryDropdownOpen(false);
+    }
+  });
+  els.btnOpenLocal.addEventListener("click", () => {
+    setHistoryDropdownOpen(false);
+    els.localJsonInput.click();
+  });
   els.localJsonInput.addEventListener("change", () => {
     const file = els.localJsonInput.files?.[0];
     if (file) handleLocalJsonFile(file);
