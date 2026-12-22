@@ -30,9 +30,6 @@
 
       <div class="topbar-actions">
         <span id="scope-pill" class="scope-tag" title="Phạm vi bảo vệ từ config.py">GET / RFC 1918</span>
-        <button id="theme-toggle" type="button" class="btn btn-quiet" aria-label="Chuyển đổi giao diện sáng và tối">
-          <span id="theme-toggle-label">Giao diện tối</span>
-        </button>
       </div>
     </div>
   </header>
@@ -114,7 +111,7 @@
                     <span id="active-status-badge" class="status-badge"></span>
                   </div>
                 </div>
-                <div id="verdict-obs-count" class="verdict-obs-count mono"></div>
+                <div id="verdict-obs-count" class="verdict-obs-count"></div>
               </div>
 
               <div id="manual-verify-notice" class="callout callout-warn" hidden>
@@ -166,7 +163,7 @@
                   <div class="chart-head">
                     <div class="chart-head-text">
                       <h3 class="chart-title">Độ dài phản hồi so với mốc Baseline (Bytes)</h3>
-                      <span id="length-chart-summary" class="chart-summary mono"></span>
+                      <span id="length-chart-summary" class="chart-summary"></span>
                     </div>
                     <button
                       id="btn-expand-length"
@@ -184,7 +181,7 @@
                     </button>
                   </div>
                   <div id="length-chart-container" class="chart-canvas"></div>
-                  <div id="length-chart-readout" class="chart-readout mono" aria-live="polite">
+                  <div id="length-chart-readout" class="chart-readout" aria-live="polite">
                     Chọn hoặc di chuột qua một cột để xem chi tiết mẫu thử.
                   </div>
                 </div>
@@ -193,7 +190,7 @@
                   <div class="chart-head">
                     <div class="chart-head-text">
                       <h3 class="chart-title">Độ trễ phản hồi và Ngưỡng Timing</h3>
-                      <span id="timing-chart-summary" class="chart-summary mono"></span>
+                      <span id="timing-chart-summary" class="chart-summary"></span>
                     </div>
                     <button
                       id="btn-expand-timing"
@@ -211,7 +208,7 @@
                     </button>
                   </div>
                   <div id="timing-chart-container" class="chart-canvas"></div>
-                  <div id="timing-chart-readout" class="chart-readout mono" aria-live="polite">
+                  <div id="timing-chart-readout" class="chart-readout" aria-live="polite">
                     Chọn hoặc di chuột qua một cột để xem độ trễ và độ lệch so với nền.
                   </div>
                 </div>
@@ -235,6 +232,8 @@
                 <table class="obs-table">
                   <colgroup>
                     <col class="col-tech">
+                    <col class="col-method">
+                    <col class="col-param">
                     <col class="col-id">
                     <col class="col-payload">
                     <col class="col-http">
@@ -245,6 +244,8 @@
                   <thead>
                     <tr>
                       <th scope="col">Kỹ thuật</th>
+                      <th scope="col">Method</th>
+                      <th scope="col">Vulnerable Parameter</th>
                       <th scope="col">Mã kiểm tra</th>
                       <th scope="col">Payload</th>
                       <th scope="col">HTTP</th>
@@ -340,7 +341,7 @@
                       <button id="btn-use-project-cookie" type="button" class="btn btn-quiet btn-sm" hidden>Dùng cookie.txt sẵn có</button>
                       <button id="btn-clear-cookie-file" type="button" class="btn btn-quiet btn-sm" hidden>Bỏ tệp</button>
                     </div>
-                    <span id="cookie-file-status" class="muted-note mono">Chưa chọn tệp nào.</span>
+                    <span id="cookie-file-status" class="muted-note">Chưa chọn tệp nào.</span>
                   </div>
                 </div>
 
@@ -412,7 +413,7 @@
 
             <div class="event-log-wrap">
               <h3 class="sub-heading">Nhật ký thực thi</h3>
-              <ul id="job-events-list" class="event-log mono">
+              <ul id="job-events-list" class="event-log">
                 <li class="muted-note">Chưa có phiên chạy nào trong phiên làm việc này.</li>
               </ul>
             </div>
@@ -432,7 +433,7 @@
       <header class="chart-modal-header">
         <div class="chart-modal-heading">
           <h2 id="chart-modal-title" class="chart-modal-title">Biểu đồ phóng to</h2>
-          <span id="chart-modal-summary" class="chart-summary mono"></span>
+          <span id="chart-modal-summary" class="chart-summary"></span>
         </div>
         <div class="chart-modal-actions">
           <div class="chart-legend" aria-label="Chú giải màu biểu đồ">
@@ -447,7 +448,7 @@
       </header>
 
       <div id="chart-modal-canvas" class="chart-modal-canvas"></div>
-      <div id="chart-modal-readout" class="chart-readout chart-modal-readout mono" aria-live="polite"></div>
+      <div id="chart-modal-readout" class="chart-readout chart-modal-readout" aria-live="polite"></div>
     </div>
   </dialog>
 

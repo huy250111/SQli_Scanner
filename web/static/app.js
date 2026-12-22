@@ -49,8 +49,6 @@ const els = {
   viewReport: document.getElementById("view-report"),
   viewScan: document.getElementById("view-scan"),
   scopePill: document.getElementById("scope-pill"),
-  themeToggle: document.getElementById("theme-toggle"),
-  themeToggleLabel: document.getElementById("theme-toggle-label"),
 
   btnRefreshReports: document.getElementById("btn-refresh-reports"),
   btnOpenLocal: document.getElementById("btn-open-local"),
@@ -182,28 +180,6 @@ async function apiJson(url, options = {}) {
   return data;
 }
 
-// ==================== THEME ====================
-
-function getEffectiveTheme() {
-  const stored = localStorage.getItem("sqli_ui_theme_v2");
-  if (stored === "light" || stored === "dark") return stored;
-  return "light";
-}
-
-function applyTheme(theme) {
-  document.documentElement.setAttribute("data-theme", theme);
-  els.themeToggleLabel.textContent = theme === "dark" ? "Giao diện sáng" : "Giao diện tối";
-}
-
-function initTheme() {
-  applyTheme(getEffectiveTheme());
-  els.themeToggle.addEventListener("click", () => {
-    const next = getEffectiveTheme() === "dark" ? "light" : "dark";
-    localStorage.setItem("sqli_ui_theme_v2", next);
-    applyTheme(next);
-  });
-}
-
 // ==================== URL ROUTING ====================
 
 function syncUrl(view, reportName = null, { replace = false } = {}) {
@@ -262,7 +238,11 @@ function showReportState(title, desc, actions = []) {
   }
 }
 
-// ==================== REPORT HISTORY DROPDOWN ====================
+// ==================== REPORT HISTORY ====================
+
+function isDesktopRailLayout() {
+  return window.matchMedia("(min-width: 1025px)").matches;
+}
 
 function setHistoryDropdownOpen(open) {
   els.historyDropdownBtn.setAttribute("aria-expanded", open ? "true" : "false");
@@ -271,6 +251,10 @@ function setHistoryDropdownOpen(open) {
 
 function updateHistoryTrigger() {
   els.historyTriggerContent.replaceChildren();
+
+  const activeItem = !state.isLocalReport
+    ? state.reports.find((r) => r.filename === state.selectedFilename)
+    : null;
 
   if (state.isLocalReport && state.activeDetail) {
     const tag = document.createElement("span");
@@ -289,7 +273,6 @@ function updateHistoryTrigger() {
     return;
   }
 
-  const activeItem = state.reports.find((r) => r.filename === state.selectedFilename);
   if (activeItem) {
     const timeSpan = document.createElement("span");
     timeSpan.className = "history-time";
@@ -371,7 +354,9 @@ function renderHistoryList() {
     a.addEventListener("click", (ev) => {
       if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
       ev.preventDefault();
-      setHistoryDropdownOpen(false);
+      if (!isDesktopRailLayout()) {
+        setHistoryDropdownOpen(false);
+      }
       loadServerReport(item.filename, { pushHistory: true });
     });
     els.historyList.appendChild(a);
@@ -943,6 +928,320 @@ function renderTechFilters(observations) {
   }
 }
 
+function getObservationMethod(obs) {
+  const raw = obs.response?.method || obs.evidence?.method || state.meta?.allowed_methods?.[0] || "GET";
+  return String(raw).toUpperCase();
+}
+
+function buildObservationEvidenceLog(obs, summary, baseline, threshold) {
+  const resp = obs.response || {};
+  const ev = obs.evidence || {};
+  const evSum = summary.evidence_summary || {};
+  const param = obs.parameter || summary.parameter || "(không rõ)";
+  const method = getObservationMethod(obs);
+  const len = Number(resp.response_length || 0);
+  const baseLen = Number(baseline?.median_response_length || 0);
+  const deltaLen = Math.round(len - baseLen);
+  const rTime = Number(resp.response_time || 0);
+  const baseMed = Number(baseline?.median_time || 0);
+  const payload = String(ev.payload || "");
+  const excerpt = typeof ev.response_excerpt === "string" ? ev.response_excerpt.trim() : "";
+
+  let flagged = false;
+  let signalTag = "Không có dấu hiệu bất thường";
+  const matchedDbms = [];
+
+  if (obs.technique === "error") {
+    const newErrors = evSum.new_errors || {};
+    for (const [dbms, tids] of Object.entries(newErrors)) {
+      if (Array.isArray(tids) && tids.includes(obs.test_id)) {
+        matchedDbms.push(dbms);
+      }
+    }
+    if (matchedDbms.length > 0) {
+      flagged = true;
+      signalTag = `Khớp lỗi SQL mới (${matchedDbms.map((d) => d.toUpperCase()).join(", ")})`;
+    }
+  } else if (obs.technique === "boolean") {
+    const bInfo = evSum.boolean;
+    if (bInfo && bInfo.consistent > 0) {
+      flagged = true;
+      const pct = Math.round(Number(bInfo.ratio || 0) * 100);
+      signalTag = `Sai khác Boolean (${bInfo.consistent}/${bInfo.total_rounds} vòng, ${pct}%)`;
+    }
+  } else if (obs.technique === "union") {
+    const hits = Array.isArray(evSum.union?.hits) ? evSum.union.hits : [];
+    if (hits.includes(obs.test_id)) {
+      flagged = true;
+      signalTag = `Canary UNION xuất hiện (cột ${ev.columns ?? "?"})`;
+    }
+  } else if (obs.technique === "timing") {
+    const tCase = evSum.timing?.per_case?.[obs.test_id];
+    if (rTime > threshold || Boolean(tCase?.unusual)) {
+      flagged = true;
+      signalTag = `Vượt ngưỡng độ trễ (${fmtLatency(threshold)})`;
+    }
+  }
+
+  // Reconstruct raw HTTP Request & Response strings for the "Request / Response" disclosure
+  let reqLines = [`${method} ${resp.url || "/"} HTTP/1.1`];
+  if (resp.url) {
+    try {
+      const u = new URL(resp.url);
+      reqLines = [
+        `${method} ${u.pathname}${u.search} HTTP/1.1`,
+        `Host: ${u.host}`,
+        `User-Agent: sqli-scanner/1.0 (lab-only)`,
+        `Accept: */*`,
+      ];
+    } catch {
+      // keep raw URL fallback
+    }
+  }
+
+  const statusLine =
+    resp.status_code !== null && resp.status_code !== undefined
+      ? `HTTP/1.1 ${resp.status_code}`
+      : `HTTP ERROR: ${resp.error || "connection failed"}`;
+  const respLines = [statusLine];
+  const headers = resp.headers || {};
+  for (const [hk, hv] of Object.entries(headers)) {
+    respLines.push(`${hk}: ${hv}`);
+  }
+  respLines.push("");
+  if (excerpt) {
+    respLines.push(excerpt);
+  } else if (resp.error) {
+    respLines.push(`[Lỗi kết nối] ${resp.error}`);
+  } else {
+    respLines.push(
+      `[Không lưu nguyên văn HTML thô | SHA-256 body_hash: ${resp.body_hash || "N/A"}, Content-Length: ${len} bytes]`
+    );
+  }
+
+  return {
+    flagged,
+    signalTag,
+    matchedDbms,
+    param,
+    method,
+    payload,
+    excerpt,
+    len,
+    baseLen,
+    deltaLen,
+    rTime,
+    baseMed,
+    rawRequest: reqLines.join("\n"),
+    rawResponse: respLines.join("\n"),
+  };
+}
+
+function renderEvidenceContent(container, obs, summary, evidenceLog, threshold) {
+  const prose = document.createElement("p");
+  prose.className = "evidence-prose";
+
+  const payloadCode = document.createElement("code");
+  payloadCode.className = `ev-payload-pill${evidenceLog.flagged ? "" : " ev-payload-clean"}`;
+  payloadCode.textContent = evidenceLog.payload || "(rỗng)";
+
+  const paramStrong = document.createElement("strong");
+  paramStrong.textContent = evidenceLog.param;
+
+  const ev = obs.evidence || {};
+  const evSum = summary.evidence_summary || {};
+  const resp = obs.response || {};
+
+  if (obs.technique === "error" && evidenceLog.flagged) {
+    const dbmsText = evidenceLog.matchedDbms.map((d) => d.toUpperCase()).join(", ");
+    prose.append(
+      document.createTextNode("Chèn giá trị "),
+      payloadCode,
+      document.createTextNode(" vào tham số query "),
+      paramStrong,
+      document.createTextNode(` đã sinh ra lỗi ${dbmsText} trong HTTP response:`)
+    );
+    container.appendChild(prose);
+
+    if (evidenceLog.excerpt) {
+      const ex = document.createElement("code");
+      ex.className = "ev-response-excerpt";
+      ex.textContent = evidenceLog.excerpt;
+      container.appendChild(ex);
+    } else {
+      const note = document.createElement("p");
+      note.className = "ev-missing-note";
+      note.textContent = `Báo cáo này được quét trước khi bật lưu trích đoạn HTTP response (phản hồi giảm từ ${Math.round(evidenceLog.baseLen)} B xuống ${evidenceLog.len} B, SHA-256: ${resp.body_hash || "N/A"}). Hãy chạy lại quét mới để hiển thị nguyên văn đoạn lỗi từ HTTP response.`;
+      container.appendChild(note);
+    }
+  } else if (obs.technique === "union" && evidenceLog.flagged) {
+    const canaryCode = document.createElement("code");
+    canaryCode.className = "ev-payload-pill ev-payload-clean";
+    canaryCode.textContent = ev.canary || "canary";
+    prose.append(
+      document.createTextNode("Chèn giá trị "),
+      payloadCode,
+      document.createTextNode(" vào tham số query "),
+      paramStrong,
+      document.createTextNode(` đã làm xuất hiện chuỗi canary `),
+      canaryCode,
+      document.createTextNode(` (cột ${ev.columns ?? "?"}) trong HTTP response:`)
+    );
+    container.appendChild(prose);
+
+    if (evidenceLog.excerpt) {
+      const ex = document.createElement("code");
+      ex.className = "ev-response-excerpt ev-response-excerpt-union";
+      ex.textContent = evidenceLog.excerpt;
+      container.appendChild(ex);
+    } else {
+      const note = document.createElement("p");
+      note.className = "ev-missing-note";
+      note.textContent = `Báo cáo cũ chưa lưu trích đoạn HTTP response (độ dài ${evidenceLog.len} B, lệch ${evidenceLog.deltaLen >= 0 ? "+" : ""}${evidenceLog.deltaLen} B so với nền). Hãy chạy lại quét mới để hiển thị nguyên văn đoạn chứa canary.`;
+      container.appendChild(note);
+    }
+  } else if (obs.technique === "boolean" && evidenceLog.flagged) {
+    const bInfo = evSum.boolean;
+    const simNote =
+      typeof ev.sim_to_baseline === "number"
+        ? `, độ tương đồng nền ${(ev.sim_to_baseline * 100).toFixed(1)}%`
+        : "";
+    prose.append(
+      document.createTextNode("Chèn giá trị "),
+      payloadCode,
+      document.createTextNode(" (nhánh "),
+      document.createTextNode(`${ev.branch || "?"} vòng ${ev.round ?? obs.iteration}`),
+      document.createTextNode(") vào tham số query "),
+      paramStrong,
+      document.createTextNode(
+        ` ghi nhận sai khác phản hồi có hệ thống (${bInfo.consistent}/${bInfo.total_rounds} vòng nhất quán; độ dài ${evidenceLog.len} B, chênh ${evidenceLog.deltaLen >= 0 ? "+" : ""}${evidenceLog.deltaLen} B${simNote}).`
+      )
+    );
+    container.appendChild(prose);
+  } else if (obs.technique === "timing" && evidenceLog.flagged) {
+    const timePill = document.createElement("code");
+    timePill.className = "ev-payload-pill";
+    timePill.textContent = fmtLatency(evidenceLog.rTime);
+    prose.append(
+      document.createTextNode("Chèn giá trị "),
+      payloadCode,
+      document.createTextNode(" vào tham số query "),
+      paramStrong,
+      document.createTextNode(" tạo ra độ trễ HTTP response "),
+      timePill,
+      document.createTextNode(
+        ` (vượt ngưỡng cảnh báo ${fmtLatency(threshold)}, chênh +${fmtLatency(Math.max(0, evidenceLog.rTime - evidenceLog.baseMed))} so với nền ${fmtLatency(evidenceLog.baseMed)}).`
+      )
+    );
+    container.appendChild(prose);
+  } else {
+    prose.append(
+      document.createTextNode("Chèn giá trị "),
+      payloadCode,
+      document.createTextNode(" vào tham số query "),
+      paramStrong,
+      document.createTextNode(
+        ` không ghi nhận lỗi SQL hay dấu hiệu bất thường trong HTTP response (HTTP ${resp.status_code ?? "ERR"}, độ dài ${evidenceLog.len} B, thời gian ${fmtLatency(evidenceLog.rTime)}).`
+      )
+    );
+    container.appendChild(prose);
+  }
+
+  // Collapsible "Request / Response" raw HTTP viewer (matching reference screenshot)
+  const details = document.createElement("details");
+  details.className = "req-resp-details";
+  const summaryEl = document.createElement("summary");
+  summaryEl.className = "req-resp-summary";
+  summaryEl.textContent = "Request / Response";
+
+  const grid = document.createElement("div");
+  grid.className = "req-resp-grid";
+
+  const reqPane = document.createElement("div");
+  reqPane.className = "req-resp-pane";
+  const reqLbl = document.createElement("span");
+  reqLbl.className = "req-resp-label";
+  reqLbl.textContent = "HTTP Request";
+  const reqPre = document.createElement("pre");
+  reqPre.className = "req-resp-pre";
+  reqPre.textContent = evidenceLog.rawRequest;
+  reqPane.append(reqLbl, reqPre);
+
+  const respPane = document.createElement("div");
+  respPane.className = "req-resp-pane";
+  const respLbl = document.createElement("span");
+  respLbl.className = "req-resp-label";
+  respLbl.textContent = "HTTP Response (header nhạy cảm đã che)";
+  const respPre = document.createElement("pre");
+  respPre.className = "req-resp-pre";
+  respPre.textContent = evidenceLog.rawResponse;
+  respPane.append(respLbl, respPre);
+
+  grid.append(reqPane, respPane);
+  details.append(summaryEl, grid);
+  container.appendChild(details);
+}
+
+function buildVulnerabilityDescription(obs, summary, evidenceLog, threshold) {
+  const status = summary.status;
+  const hasPotential = status === "likely" || status === "potential" || evidenceLog.flagged;
+  if (!hasPotential) return null;
+
+  const param = obs.parameter || summary.parameter || "tham số đầu vào";
+  const method = getObservationMethod(obs);
+  const evSum = summary.evidence_summary || {};
+  const isLikely = status === "likely";
+
+  if (obs.technique === "error") {
+    const dbmsList =
+      evidenceLog.matchedDbms.length > 0
+        ? evidenceLog.matchedDbms.map((d) => d.toUpperCase()).join(", ")
+        : Object.keys(evSum.new_errors || {}).map((d) => d.toUpperCase()).join(", ") || "CSDL";
+    return {
+      isLikely,
+      title: `Error-based SQL Injection (CWE-89) trên tham số "${param}" (${method})`,
+      description: `Tham số query "${param}" được ghép trực tiếp vào câu truy vấn SQL mà chưa tách biệt dữ liệu và cú pháp. Khi gửi ký tự đặc biệt (${obs.evidence?.payload || "1'"}), ứng dụng trả về thông báo lỗi mới từ ${dbmsList} không xuất hiện ở mẫu nền.`,
+      impact: `Kẻ tấn công có thể lợi dụng thông báo lỗi CSDL để dò cấu trúc bảng, tên cột, phiên bản hệ quản trị và tiến tới trích xuất hoặc sửa đổi dữ liệu trái phép.`,
+      remediation: `Sử dụng truy vấn tham số hóa (Prepared Statements / PDO hoặc mysqli bind parameter), kiểm tra kiểu dữ liệu chặt ở phía máy chủ và tắt hiển thị thông báo lỗi SQL chi tiết ra phản hồi HTTP.`,
+    };
+  }
+
+  if (obs.technique === "union") {
+    const cols = evSum.union?.column_counts?.length
+      ? `[${evSum.union.column_counts.join(", ")}]`
+      : String(obs.evidence?.columns || "phát hiện được");
+    return {
+      isLikely,
+      title: `UNION-based SQL Injection (CWE-89) trên tham số "${param}" (${method})`,
+      description: `Tham số "${param}" cho phép chèn mệnh đề UNION SELECT tương thích với số cột ${cols} của truy vấn gốc, khiến chuỗi canary kiểm chứng xuất hiện trực tiếp trong nội dung trả về ngoài vùng phản chiếu payload.`,
+      impact: `Khi xác nhận trên thực tế, kẻ tấn công có thể nối thêm truy vấn để đọc dữ liệu từ các bảng khác trong cơ sở dữ liệu ngay trên giao diện phản hồi.`,
+      remediation: `Áp dụng Prepared Statements cho toàn bộ truy vấn nhận tham số từ người dùng, ép kiểu chặt (ví dụ số nguyên) nếu tham số là định danh và giới hạn đặc quyền tài khoản CSDL theo nguyên tắc tối thiểu (Least Privilege).`,
+    };
+  }
+
+  if (obs.technique === "boolean") {
+    const bInfo = evSum.boolean;
+    const ratioText = bInfo
+      ? `${bInfo.consistent}/${bInfo.total_rounds} vòng đối chứng`
+      : "các cặp điều kiện Đúng/Sai";
+    return {
+      isLikely,
+      title: `Boolean-based Blind SQL Injection (CWE-89) trên tham số "${param}" (${method})`,
+      description: `Đối chứng cặp điều kiện logic Đúng/Sai trên tham số "${param}" ghi nhận sai khác cấu trúc phản hồi có hệ thống qua ${ratioText}, cho thấy biểu thức SQL trong giá trị tham số có khả năng đang được thực thi.`,
+      impact: `Ngay cả khi ứng dụng không hiển thị lỗi SQL trực tiếp, kẻ tấn công vẫn có thể đặt các truy vấn đúng/sai lặp lại để suy luận từng ký tự dữ liệu nhạy cảm.`,
+      remediation: `Chuyển sang Prepared Statements / ORM tham số hóa, đồng thời ràng buộc allowlist đối với các giá trị tham số đầu vào hợp lệ.`,
+    };
+  }
+
+  return {
+    isLikely: false,
+    title: `Cảnh báo trễ phản hồi bất thường (nghi ngờ Time-based SQLi, CWE-89) trên "${param}" (${method})`,
+    description: `Mẫu thử chứa hàm trễ (${obs.evidence?.payload || "SLEEP"}) trên tham số "${param}" tạo ra độ trễ vượt ngưỡng thống kê ${fmtLatency(threshold)}. Phiên bản V1 chỉ ghi nhận ở mức giám sát độ trễ và chưa tự kết luận lỗ hổng tuyệt đối.`,
+    impact: `Nếu nguyên nhân trễ xuất phát từ việc DBMS thực thi hàm trễ do người dùng chèn vào, kẻ tấn công có thể khai thác Time-based Blind SQL Injection để trích xuất dữ liệu theo thời gian phản hồi.`,
+    remediation: `Kiểm chứng thủ công trong phòng lab để loại trừ nhiễu mạng/tải máy chủ, đồng thời sử dụng Prepared Statements và thiết lập giới hạn thời gian thực thi truy vấn.`,
+  };
+}
+
 function renderObservationsTable(summary, baseline, defaultThreshold) {
   const obsList = summary.observations || [];
   const baseLen = Number(baseline?.median_response_length || 0);
@@ -957,8 +1256,10 @@ function renderObservationsTable(summary, baseline, defaultThreshold) {
       return;
     }
     const payload = String(obs.evidence?.payload || "");
+    const paramName = obs.parameter || summary.parameter || "";
+    const methodName = getObservationMethod(obs);
     if (q) {
-      const hay = `${obs.test_id} ${obs.technique} ${payload} ${obs.evidence?.name || ""}`.toLowerCase();
+      const hay = `${obs.test_id} ${obs.technique} ${methodName} ${paramName} ${payload} ${obs.evidence?.name || ""}`.toLowerCase();
       if (!hay.includes(q)) return;
     }
 
@@ -969,11 +1270,14 @@ function renderObservationsTable(summary, baseline, defaultThreshold) {
     const rTime = Number(resp.response_time || 0);
     const isSlow = rTime > threshold;
     const isExpanded = state.expandedObsIndices.has(idx);
+    const evidenceLog = buildObservationEvidenceLog(obs, summary, baseline, threshold);
 
     const tr = document.createElement("tr");
     tr.dataset.obsIndex = String(idx);
     if (state.highlightedObsIdx === idx) tr.classList.add("obs-row-highlighted");
-    if (isSlow || Math.abs(delta) > Math.max(250, baseLen * 0.25)) tr.classList.add("obs-row-anomaly");
+    if (evidenceLog.flagged || isSlow || Math.abs(delta) > Math.max(250, baseLen * 0.25)) {
+      tr.classList.add("obs-row-anomaly");
+    }
 
     const tdTech = document.createElement("td");
     tdTech.dataset.label = "Kỹ thuật";
@@ -981,6 +1285,27 @@ function renderObservationsTable(summary, baseline, defaultThreshold) {
     techTag.className = "tech-tag";
     techTag.textContent = obs.technique;
     tdTech.appendChild(techTag);
+
+    const tdMethod = document.createElement("td");
+    tdMethod.dataset.label = "Method";
+    const methodTag = document.createElement("span");
+    methodTag.className = "method-tag";
+    methodTag.textContent = methodName;
+    tdMethod.appendChild(methodTag);
+
+    const tdParam = document.createElement("td");
+    tdParam.dataset.label = "Vulnerable Parameter";
+    const paramTag = document.createElement("span");
+    let paramClass = "vuln-param-tag";
+    if (summary.status === "likely" && evidenceLog.flagged) {
+      paramClass += " vuln-param-flagged";
+    } else if (summary.status === "potential" || evidenceLog.flagged) {
+      paramClass += " vuln-param-potential";
+    }
+    paramTag.className = paramClass;
+    paramTag.textContent = paramName || "(trống)";
+    paramTag.title = `Query parameter: ${paramName}`;
+    tdParam.appendChild(paramTag);
 
     const tdId = document.createElement("td");
     tdId.dataset.label = "Mã kiểm tra";
@@ -1002,12 +1327,15 @@ function renderObservationsTable(summary, baseline, defaultThreshold) {
     const tdLen = document.createElement("td");
     tdLen.dataset.label = "Độ dài (Δ nền)";
     tdLen.className = "mono num";
+    const lenValue = document.createElement("span");
+    lenValue.className = "obs-len-value";
     const deltaSign = delta > 0 ? "+" : "";
     const deltaSpan = document.createElement("span");
     if (delta < -200) deltaSpan.className = "delta-neg";
     else if (delta > 200) deltaSpan.className = "delta-pos";
     deltaSpan.textContent = ` (${deltaSign}${delta})`;
-    tdLen.append(document.createTextNode(fmtBytes(len)), deltaSpan);
+    lenValue.append(document.createTextNode(fmtBytes(len)), deltaSpan);
+    tdLen.appendChild(lenValue);
 
     const tdTime = document.createElement("td");
     tdTime.dataset.label = "Thời gian";
@@ -1031,19 +1359,20 @@ function renderObservationsTable(summary, baseline, defaultThreshold) {
     });
     tdAction.appendChild(toggleBtn);
 
-    tr.append(tdTech, tdId, tdPayload, tdStatus, tdLen, tdTime, tdAction);
+    tr.append(tdTech, tdMethod, tdParam, tdId, tdPayload, tdStatus, tdLen, tdTime, tdAction);
     els.obsTableBody.appendChild(tr);
 
     if (isExpanded) {
       const dtr = document.createElement("tr");
       dtr.className = "detail-row";
       const dtd = document.createElement("td");
-      dtd.colSpan = 7;
+      dtd.colSpan = 9;
 
       const dl = document.createElement("dl");
       dl.className = "detail-grid";
 
       const detailItems = [
+        ["Method / Parameter", `${methodName} / ?${paramName}=...`],
         ["URL đã gửi", resp.url || "(không có)"],
         ["Mốc baseline tham chiếu", obs.baseline_reference || "(không có)"],
         ["SHA-256 body_hash", resp.body_hash || "(không có)"],
@@ -1066,32 +1395,56 @@ function renderObservationsTable(summary, baseline, defaultThreshold) {
 
       dtd.appendChild(dl);
 
-      const headers = resp.headers || {};
-      const headerKeys = Object.keys(headers);
-      if (headerKeys.length > 0) {
-        const hbox = document.createElement("div");
-        hbox.className = "headers-box";
-        const hTitle = document.createElement("strong");
-        hTitle.textContent = "HTTP Response Headers (đã che thông tin nhạy cảm)";
-        const hTable = document.createElement("table");
-        hTable.className = "headers-table mono";
-        const hBody = document.createElement("tbody");
-        for (const hk of headerKeys) {
-          const htr = document.createElement("tr");
-          const htdK = document.createElement("td");
-          htdK.textContent = hk;
-          const htdV = document.createElement("td");
-          const valStr = String(headers[hk]);
-          htdV.textContent = valStr;
-          if (valStr === "***REDACTED***") {
-            htdV.className = "redacted-val";
-          }
-          htr.append(htdK, htdV);
-          hBody.appendChild(htr);
-        }
-        hTable.appendChild(hBody);
-        hbox.append(hTitle, hTable);
-        dtd.appendChild(hbox);
+      // Evidence (trích từ HTTP Response + Request/Response)
+      const evBox = document.createElement("div");
+      evBox.className = `evidence-box${evidenceLog.flagged ? " evidence-box-flagged" : ""}`;
+      const evHead = document.createElement("div");
+      evHead.className = "detail-subhead";
+      const evTitle = document.createElement("strong");
+      evTitle.textContent = "Evidence";
+      const evChip = document.createElement("span");
+      evChip.className = `signal-chip ${evidenceLog.flagged ? "signal-hit" : "signal-clean"}`;
+      evChip.textContent = evidenceLog.signalTag;
+      evHead.append(evTitle, evChip);
+      evBox.appendChild(evHead);
+      renderEvidenceContent(evBox, obs, summary, evidenceLog, threshold);
+      dtd.appendChild(evBox);
+
+      // Conditional Vulnerability Description when potential/likely
+      const vulnDesc = buildVulnerabilityDescription(obs, summary, evidenceLog, threshold);
+      if (vulnDesc) {
+        const vBox = document.createElement("div");
+        vBox.className = `vuln-desc-box${vulnDesc.isLikely ? "" : " vuln-desc-potential"}`;
+        const vHead = document.createElement("div");
+        vHead.className = "detail-subhead";
+        const vTitle = document.createElement("strong");
+        vTitle.textContent = `Mô tả lỗ hổng: ${vulnDesc.title}`;
+        const vTag = document.createElement("span");
+        vTag.className = `signal-chip ${vulnDesc.isLikely ? "signal-hit" : "signal-warn"}`;
+        vTag.textContent = vulnDesc.isLikely ? "Mức khả năng cao (likely)" : "Mức tiềm năng (potential)";
+        vHead.append(vTitle, vTag);
+
+        const vBody = document.createElement("div");
+        vBody.className = "vuln-desc-list";
+
+        const pDesc = document.createElement("p");
+        const bDesc = document.createElement("strong");
+        bDesc.textContent = "Cơ chế ghi nhận: ";
+        pDesc.append(bDesc, document.createTextNode(vulnDesc.description));
+
+        const pImpact = document.createElement("p");
+        const bImpact = document.createElement("strong");
+        bImpact.textContent = "Ảnh hưởng tiềm ẩn: ";
+        pImpact.append(bImpact, document.createTextNode(vulnDesc.impact));
+
+        const pRem = document.createElement("p");
+        const bRem = document.createElement("strong");
+        bRem.textContent = "Hướng khắc phục: ";
+        pRem.append(bRem, document.createTextNode(vulnDesc.remediation));
+
+        vBody.append(pDesc, pImpact, pRem);
+        vBox.append(vHead, vBody);
+        dtd.appendChild(vBox);
       }
 
       dtr.appendChild(dtd);
@@ -1535,13 +1888,24 @@ function bindEvents() {
     }
   });
   document.addEventListener("click", (ev) => {
-    if (!els.historyDropdownPanel.hidden && !els.historyDropdownWrap.contains(ev.target)) {
+    if (
+      !isDesktopRailLayout() &&
+      !els.historyDropdownPanel.hidden &&
+      !els.historyDropdownWrap.contains(ev.target)
+    ) {
       setHistoryDropdownOpen(false);
     }
   });
   els.btnOpenLocal.addEventListener("click", () => {
-    setHistoryDropdownOpen(false);
+    if (!isDesktopRailLayout()) {
+      setHistoryDropdownOpen(false);
+    }
     els.localJsonInput.click();
+  });
+
+  const desktopMql = window.matchMedia("(min-width: 1025px)");
+  desktopMql.addEventListener("change", (ev) => {
+    setHistoryDropdownOpen(ev.matches);
   });
   els.localJsonInput.addEventListener("change", () => {
     const file = els.localJsonInput.files?.[0];
@@ -1654,10 +2018,10 @@ function bindEvents() {
 }
 
 async function bootstrap() {
-  initTheme();
   bindEvents();
   updateSubmitLabel();
   updateCookieModeUI();
+  setHistoryDropdownOpen(isDesktopRailLayout());
 
   const urlParams = new URLSearchParams(window.location.search);
   const initialView = urlParams.get("view") === "scan" ? "scan" : "report";

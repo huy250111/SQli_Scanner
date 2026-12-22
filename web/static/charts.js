@@ -171,7 +171,7 @@ export function renderLengthChart({
           fill: "var(--chart-baseline)",
           "font-size": expanded ? 12 : 10.5,
           "font-weight": 600,
-          "font-family": "var(--font-mono)",
+          "font-family": "var(--font-sans)",
         },
         `Đường chuẩn Baseline: ${fmtBytes(baseLen)} (±3% dải ổn định)`
       )
@@ -515,7 +515,7 @@ export function renderTimingChart({
         fill: showThresholdInAxis ? "var(--chart-timing)" : "var(--ink-muted)",
         "font-size": expanded ? 12 : 10.5,
         "font-weight": 600,
-        "font-family": "var(--font-mono)",
+        "font-family": "var(--font-sans)",
       },
       showThresholdInAxis
         ? `Ngưỡng timing: ${fmtMsOrSec(threshold)} (nền: ${fmtMsOrSec(baseMed)})`
