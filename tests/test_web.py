@@ -237,10 +237,12 @@ class TestScanRunner(unittest.TestCase):
                 self.assertIsNotNone(st["report_filename"])
                 saved = out / st["report_filename"]
                 self.assertTrue(saved.is_file())
-                # Verify cookie redaction preserved in generated report
+                # Verify cookie redaction preserved and SQL error excerpt captured
                 saved_text = saved.read_text(encoding="utf-8")
                 self.assertNotIn("secret=123", saved_text)
                 self.assertIn("***REDACTED***", saved_text)
+                self.assertIn("response_excerpt", saved_text)
+                self.assertIn("You have an error in your SQL syntax", saved_text)
 
 
 class TestWebServerAPI(unittest.TestCase):

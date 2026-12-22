@@ -36,6 +36,26 @@ def _detect_dbms(bodies: list[str]) -> set[str]:
     return found
 
 
+def _extract_excerpt(body: str, start: int, end: int, max_len: int = 380) -> str:
+    """Trích đoạn ngắn quanh vị trí khớp trong HTTP response (không lưu toàn bộ HTML)."""
+    if not body:
+        return ""
+    line_start = body.rfind("\n", 0, start)
+    line_start = 0 if line_start == -1 else line_start + 1
+    line_end = body.find("\n", end)
+    line_end = len(body) if line_end == -1 else line_end
+    segment = body[line_start:line_end].strip()
+    if len(segment) > max_len:
+        win_start = max(0, start - 90)
+        win_end = min(len(body), end + 230)
+        segment = body[win_start:win_end].strip()
+        if win_start > 0:
+            segment = "..." + segment
+        if win_end < len(body):
+            segment = segment + "..."
+    return re.sub(r"\s+", " ", segment).strip()
+
+
 def _find_new_errors(
     baseline: BaselineResult, error_obs: list[CheckObservation]
 ) -> dict[str, list[str]]:
@@ -47,8 +67,13 @@ def _find_new_errors(
             if dbms in baseline_dbms:
                 continue
             for pat in pats:
-                if re.search(pat, body, re.IGNORECASE):
+                m = re.search(pat, body, re.IGNORECASE)
+                if m:
                     new.setdefault(dbms, []).append(obs.test_id)
+                    obs.evidence["matched_dbms"] = dbms
+                    obs.evidence["response_excerpt"] = _extract_excerpt(
+                        body, m.start(), m.end()
+                    )
                     break
     return new
 
@@ -78,11 +103,15 @@ def _boolean_signal(
             and sim_f < config.SIMILARITY_LOW_THRESHOLD
         ):
             consistent += 1
+            pair["true"].evidence["sim_to_baseline"] = round(sim_t, 4)
+            pair["false"].evidence["sim_to_baseline"] = round(sim_f, 4)
         elif (
             sim_f >= config.SIMILARITY_HIGH_THRESHOLD
             and sim_t < config.SIMILARITY_LOW_THRESHOLD
         ):
             consistent += 1
+            pair["true"].evidence["sim_to_baseline"] = round(sim_t, 4)
+            pair["false"].evidence["sim_to_baseline"] = round(sim_f, 4)
 
     if total == 0:
         return None
@@ -105,8 +134,12 @@ def _union_signal(union_obs: list[CheckObservation]) -> dict | None:
         if payload:
             stripped = stripped.replace(payload, "")
             stripped = stripped.replace(html.escape(payload), "")
-        if canary in stripped:
+        pos = stripped.find(canary)
+        if pos != -1:
             hits.append(obs.test_id)
+            obs.evidence["response_excerpt"] = _extract_excerpt(
+                stripped, pos, pos + len(canary)
+            )
     if not hits:
         return None
     counts: list[int] = []

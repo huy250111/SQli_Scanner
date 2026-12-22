@@ -88,6 +88,8 @@ class TestDetector(unittest.TestCase):
         ]
         s = detector.analyze("id", bl, obs)
         self.assertEqual(s.status, "likely")
+        self.assertIn("You have an error in your SQL syntax", obs[0].evidence.get("response_excerpt", ""))
+        self.assertEqual(obs[0].evidence.get("matched_dbms"), "mysql")
 
     def test_boolean_consistent_gives_likely(self) -> None:
         bl = _baseline(["row: alice"])
