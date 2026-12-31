@@ -54,11 +54,10 @@ def validate_url(url: str) -> None:
     if port not in config.ALLOWED_PORTS:
         raise ScopeError(f"port {port} not allowed")
 
-    if config.ALLOWED_HOSTS and host not in config.ALLOWED_HOSTS:
-        try:
-            ipaddress.ip_address(host)
-        except ValueError as exc:
-            raise ScopeError(f"hostname {host!r} not in ALLOWED_HOSTS") from exc
+    if config.ALLOWED_HOSTS:
+        allowed_hosts = {h.lower() for h in config.ALLOWED_HOSTS}
+        if host.lower() not in allowed_hosts:
+            raise ScopeError(f"hostname {host!r} not in ALLOWED_HOSTS")
 
     try:
         literal = ipaddress.ip_address(host)
@@ -81,6 +80,10 @@ def validate_url(url: str) -> None:
             raise ScopeError(f"resolved {ip} for {host!r} outside allowed CIDRs")
 
 
-def validate_redirect(url: str) -> None:
-    """Redirect Location đi theo cùng quy tắc scope."""
+def validate_redirect(url: str, base_url: str | None = None) -> None:
+    """Redirect Location đi theo cùng quy tắc scope; hỗ trợ Location tương đối."""
+    if base_url:
+        from urllib.parse import urljoin
+
+        url = urljoin(base_url, url)
     validate_url(url)

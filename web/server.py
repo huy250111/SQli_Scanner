@@ -12,12 +12,14 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from web.service import (
+    BatchScanRunner,
     ReportError,
     ReportStore,
     ScanConflictError,
     ScanRunner,
     ScanValidationError,
     get_scope_policy_snapshot,
+    preview_request,
 )
 
 log = logging.getLogger(__name__)
@@ -47,10 +49,14 @@ class ScannerWebServer(ThreadingHTTPServer):
         *,
         report_store: ReportStore,
         scan_runner: ScanRunner,
+        batch_runner: BatchScanRunner | None = None,
         project_root: Path | None = None,
     ) -> None:
         self.report_store = report_store
         self.scan_runner = scan_runner
+        self.batch_runner = batch_runner or BatchScanRunner(
+            output_dir=report_store.output_dir, project_root=project_root
+        )
         self.project_root = project_root
         super().__init__(server_address, handler_class)
 
@@ -116,9 +122,21 @@ class ScannerRequestHandler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length)
         if not raw:
             return {}
+        def unique_fields(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError("duplicate JSON key")
+                result[key] = value
+            return result
+
+        def reject_nonfinite(_value):
+            raise ValueError("non-finite JSON number")
+
         try:
-            data = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields,
+                              parse_constant=reject_nonfinite)
+        except (UnicodeDecodeError, ValueError, RecursionError) as exc:
             raise ScanValidationError("Nội dung JSON gửi lên không hợp lệ.") from exc
         if not isinstance(data, dict):
             raise ScanValidationError("Thân yêu cầu phải là đối tượng JSON.")
@@ -148,6 +166,22 @@ class ScannerRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/scan/status":
             self._send_json(HTTPStatus.OK, self.server.scan_runner.get_status())
+            return
+
+        if path == "/api/batch/status":
+            self._send_json(HTTPStatus.OK, self.server.batch_runner.get_status())
+            return
+
+        if path == "/api/reports/diff":
+            base_name = (query.get("base") or [""])[0]
+            target_name = (query.get("target") or [""])[0]
+            try:
+                diff = self.server.report_store.diff_reports(base_name, target_name)
+                self._send_json(HTTPStatus.OK, diff)
+            except ReportError as exc:
+                self._send_json(
+                    exc.status_code, {"error": str(exc), "code": exc.code}
+                )
             return
 
         if path.startswith("/api/reports/"):
@@ -213,6 +247,16 @@ class ScannerRequestHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
 
+        if path == "/api/request/preview":
+            try:
+                body = self._read_json_body()
+                self._send_json(HTTPStatus.OK, preview_request(body))
+            except ScanValidationError as exc:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST, {"error": str(exc), "code": exc.code}
+                )
+            return
+
         if path == "/api/scan":
             try:
                 body = self._read_json_body()
@@ -238,6 +282,31 @@ class ScannerRequestHandler(BaseHTTPRequestHandler):
                 )
             return
 
+        if path == "/api/batch":
+            try:
+                body = self._read_json_body()
+                job = self.server.batch_runner.start(body)
+                self._send_json(HTTPStatus.ACCEPTED, job)
+            except ScanValidationError as exc:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST, {"error": str(exc), "code": exc.code}
+                )
+            except ScanConflictError as exc:
+                self._send_json(
+                    HTTPStatus.CONFLICT, {"error": str(exc), "code": "batch_busy"}
+                )
+            return
+
+        if path == "/api/batch/cancel":
+            try:
+                job = self.server.batch_runner.cancel()
+                self._send_json(HTTPStatus.OK, job)
+            except ScanConflictError as exc:
+                self._send_json(
+                    HTTPStatus.CONFLICT, {"error": str(exc), "code": "no_active_batch"}
+                )
+            return
+
         self._send_json(
             HTTPStatus.NOT_FOUND,
             {"error": "Không tìm thấy đường dẫn yêu cầu.", "code": "not_found"},
@@ -253,10 +322,12 @@ def create_server(
 ) -> ScannerWebServer:
     store = ReportStore(output_dir=output_dir)
     runner = ScanRunner(output_dir=output_dir, project_root=project_root)
+    batch_runner = BatchScanRunner(output_dir=output_dir, project_root=project_root)
     return ScannerWebServer(
         (host, port),
         ScannerRequestHandler,
         report_store=store,
         scan_runner=runner,
+        batch_runner=batch_runner,
         project_root=Path(project_root) if project_root else None,
     )

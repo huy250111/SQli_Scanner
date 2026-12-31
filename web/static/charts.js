@@ -34,6 +34,7 @@ function shortTestId(testId, iteration, technique) {
     err_quote_single: "err'",
     err_quote_double: 'err"',
     err_paren: "err')",
+    err_paren2: "err'))",
     err_backslash: "err\\",
     bool_quoted_true: `bQ-T${iteration}`,
     bool_quoted_false: `bQ-F${iteration}`,

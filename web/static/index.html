@@ -47,7 +47,8 @@
             <div class="rail-controls">
               <button id="btn-refresh-reports" type="button" class="btn btn-quiet btn-sm" aria-label="Tải lại danh sách báo cáo">Làm mới</button>
               <button id="btn-open-local" type="button" class="btn btn-secondary btn-sm">Mở JSON</button>
-              <input id="local-json-input" type="file" accept=".json,application/json" class="sr-only">
+              <button id="btn-toggle-diff" type="button" class="btn btn-secondary btn-sm" aria-expanded="false" aria-controls="diff-panel">So sánh</button>
+              <input id="local-json-input" type="file" accept=".json,application/json" aria-labelledby="btn-open-local" hidden>
             </div>
           </div>
 
@@ -68,12 +69,47 @@
             </button>
 
             <div id="history-dropdown-panel" class="history-dropdown" hidden>
+              <div class="history-filters">
+                <label for="history-search" class="sr-only">Tìm báo cáo theo tên tệp hoặc URL</label>
+                <input id="history-search" type="search" class="input input-sm" placeholder="Lọc tệp hoặc URL...">
+                <label for="history-status-filter" class="sr-only">Lọc báo cáo theo trạng thái</label>
+                <select id="history-status-filter" class="input input-sm">
+                  <option value="all" selected>Tất cả trạng thái</option>
+                  <option value="likely">likely</option>
+                  <option value="potential">potential</option>
+                  <option value="not_detected">not_detected</option>
+                  <option value="inconclusive">inconclusive</option>
+                  <option value="not_tested">not_tested</option>
+                </select>
+              </div>
               <div id="history-list" class="history-list" role="list"></div>
             </div>
           </div>
         </section>
 
         <div id="report-stage" class="report-stage" aria-live="polite">
+          <section id="diff-panel" class="diff-panel" aria-labelledby="diff-heading" hidden>
+            <div class="block-header-row">
+              <h2 id="diff-heading" class="block-heading">So sánh 2 báo cáo (Diff)</h2>
+              <button id="btn-close-diff" type="button" class="btn btn-quiet btn-sm">Đóng</button>
+            </div>
+            <div class="diff-controls">
+              <div class="field">
+                <label for="diff-base-select" class="field-sublabel">Bản gốc (Base)</label>
+                <select id="diff-base-select" class="input input-sm mono"></select>
+              </div>
+              <div class="field">
+                <label for="diff-target-select" class="field-sublabel">Bản sau (Target)</label>
+                <select id="diff-target-select" class="input input-sm mono"></select>
+              </div>
+              <div class="diff-run-wrap">
+                <button id="btn-run-diff" type="button" class="btn btn-primary btn-sm">So sánh</button>
+              </div>
+            </div>
+            <div id="diff-status-msg" class="callout callout-error" role="alert" hidden></div>
+            <div id="diff-result-box" class="diff-result-box" hidden></div>
+          </section>
+
           <div id="report-state-box" class="state-box">
             <p class="state-title">Đang nạp báo cáo từ thư mục results/</p>
             <p class="state-desc">Vui lòng đợi trong giây lát.</p>
@@ -101,7 +137,7 @@
             <div id="param-tabs" class="param-tabs" role="tablist" aria-label="Chọn tham số đã kiểm tra" hidden></div>
 
             <!-- Verdict & 4-Technique Signal Matrix -->
-            <section class="sheet-block verdict-block" aria-labelledby="verdict-heading">
+            <section id="param-panel" class="sheet-block verdict-block" aria-labelledby="verdict-heading">
               <div class="verdict-top">
                 <div class="verdict-identity">
                   <h2 id="verdict-heading" class="block-heading">Kết luận sàng lọc tham số</h2>
@@ -122,7 +158,7 @@
 
               <div class="signal-table-wrap">
                 <table class="signal-table">
-                  <caption class="sr-only">Tổng hợp tín hiệu theo 4 nhóm kỹ thuật kiểm tra</caption>
+                  <caption class="sr-only">Tổng hợp tín hiệu theo các nhóm kỹ thuật kiểm tra</caption>
                   <thead>
                     <tr>
                       <th scope="col">Nhóm kiểm tra</th>
@@ -272,10 +308,43 @@
         <div class="scan-form-col">
           <h1 class="sheet-title">Khởi chạy phiên quét Lab</h1>
           <p class="scan-lead">
-            Thực thi trực tiếp qua pipeline chuẩn của <code>SQli_Scanner</code> (chỉ gửi HTTP GET tuần tự trong ngân sách cố định).
+            Thực thi qua pipeline chuẩn của <code>SQli_Scanner</code>: GET/POST trên query, form, JSON, multipart và header, tuần tự trong ngân sách request cố định.
           </p>
 
           <form id="scan-form" class="scan-form" novalidate>
+            <div class="field">
+              <label for="scan-source" class="field-label">Nguồn request</label>
+              <select id="scan-source" class="input">
+                <option value="manual" selected>Nhập thủ công</option>
+                <option value="import">Nhập tệp request HTTP</option>
+              </select>
+            </div>
+
+            <fieldset id="request-import-controls" class="field fieldset-plain" hidden>
+              <legend class="field-label">Nhập một request HTTP</legend>
+              <input id="scan-request-file" type="file" aria-label="Chọn tệp request HTTP từ máy" hidden>
+              <div class="cookie-file-actions">
+                <button id="btn-pick-request-file" type="button" class="btn btn-secondary btn-sm">Chọn tệp request</button>
+                <button id="btn-clear-request-file" type="button" class="btn btn-quiet btn-sm" hidden>Bỏ tệp request</button>
+              </div>
+              <p id="request-file-status" class="muted-note" role="status">Chưa chọn tệp request. Giới hạn 32 KiB.</p>
+              <label for="scan-request-scheme" class="field-sublabel">Scheme cho request dạng đường dẫn (origin-form)</label>
+              <select id="scan-request-scheme" class="input mono" aria-describedby="request-scheme-help">
+                <option value="" selected>Chưa chọn — bắt buộc với origin-form</option>
+                <option value="http">http</option>
+                <option value="https">https</option>
+              </select>
+              <p id="request-scheme-help" class="field-hint">Không tự đoán scheme từ cổng. Request có URL tuyệt đối có thể để trống.</p>
+              <label class="cookie-check-label">
+                <input id="scan-request-credentials" type="checkbox">
+                <span>Cho phép dùng Cookie và Authorization có trong request</span>
+              </label>
+              <p class="field-hint">Mặc định bỏ thông tin xác thực. Không kết hợp với cookie hoặc header nhập thủ công.</p>
+              <button id="btn-preview-request" type="button" class="btn btn-secondary btn-sm" disabled>Xem trước cấu trúc</button>
+              <p id="request-preview-status" class="field-hint" role="status">Chỉ phân tích bằng API cục bộ, không gửi request đến mục tiêu. Chưa xem trước.</p>
+              <dl id="request-preview" class="policy-list" aria-label="Cấu trúc request đã lọc dữ liệu" hidden></dl>
+            </fieldset>
+
             <div class="field">
               <label for="scan-url" class="field-label">URL mục tiêu (kèm query string)</label>
               <input
@@ -301,9 +370,96 @@
                 name="params_manual"
                 type="text"
                 class="input mono"
-                placeholder="id"
+                placeholder="id hoặc jsonptr:/users/0/id"
+                aria-describedby="scan-points-help"
                 autocomplete="off"
               >
+            </div>
+
+            <fieldset class="field fieldset-plain">
+              <legend class="field-label">Điểm chèn &amp; giao thức HTTP</legend>
+              <div class="advanced-grid">
+                <div class="field">
+                  <label for="scan-method" class="field-sublabel">Phương thức HTTP</label>
+                  <select id="scan-method" name="method" class="input mono">
+                    <option value="GET" selected>GET</option>
+                    <option value="POST">POST</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="scan-location" class="field-sublabel">Vị trí chèn mặc định</label>
+                  <select id="scan-location" name="location" class="input mono">
+                    <option value="query" selected>query (URL)</option>
+                    <option value="form">form (POST)</option>
+                    <option value="json">json (POST, khóa cấp một)</option>
+                    <option value="jsonptr">jsonptr (POST, đường dẫn JSON)</option>
+                    <option value="multipart">multipart (POST, trường văn bản)</option>
+                    <option value="header">header (HTTP)</option>
+                    <option value="cookie">cookie (Cookie HTTP)</option>
+                    <option value="path">path (Phân đoạn URL)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="scan-content-type" class="field-sublabel">Kiểu body POST</label>
+                  <select id="scan-content-type" name="content_type" class="input mono">
+                    <option value="form" selected>form (x-www-form-urlencoded)</option>
+                    <option value="json">json (application/json)</option>
+                    <option value="multipart">multipart (chỉ trường văn bản)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="scan-dbms" class="field-sublabel">Hồ sơ payload DBMS</label>
+                  <select id="scan-dbms" name="dbms" class="input mono">
+                    <option value="auto" selected>auto (tự nhận diện)</option>
+                    <option value="mysql">mysql</option>
+                    <option value="postgresql">postgresql</option>
+                    <option value="mssql">mssql</option>
+                    <option value="sqlite">sqlite</option>
+                    <option value="oracle">oracle</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="scan-context" class="field-sublabel">Ngữ cảnh payload</label>
+                  <select id="scan-context" name="context" class="input mono">
+                    <option value="auto" selected>auto (thử nhiều ngữ cảnh)</option>
+                    <option value="single_quote">single_quote ('...')</option>
+                    <option value="double_quote">double_quote ("...")</option>
+                    <option value="numeric">numeric (số)</option>
+                    <option value="paren">paren (...)</option>
+                    <option value="paren2">paren2 (nested ...)) — Juice Shop</option>
+                    <option value="like">like ('%...%')</option>
+                    <option value="order_by">order_by (ORDER BY ...)</option>
+                    <option value="in_clause">in_clause (IN (...))</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="scan-csrf" class="field-sublabel">CSRF hidden field (tùy chọn)</label>
+                  <input id="scan-csrf" name="csrf_field" type="text" class="input mono" placeholder="user_token" autocomplete="off">
+                  <label class="cookie-check-label csrf-rotate-label">
+                    <input id="scan-csrf-rotate" name="csrf_rotate" type="checkbox">
+                    <span>Xoay vòng CSRF cho mỗi POST</span>
+                  </label>
+                </div>
+              </div>
+              <p id="scan-points-help" class="field-hint">Tên trần dùng vị trí mặc định; có thể ghi <code>query:id</code>, <code>form:id</code>, <code>json:id</code>, <code>jsonptr:/users/0/id</code>, <code>multipart:title</code>, <code>header:X-Trace</code>, <code>cookie:pref_id</code>, <code>path:2</code>. JSON Pointer: <code>~1</code> là <code>/</code>, <code>~0</code> là <code>~</code>; mảng root dùng <code>jsonptr:/0/id</code>. Chỉ chọn giá trị lá, không chọn object/mảng. Nhập tệp cần xem trước và tự chọn allowlist.</p>
+            </fieldset>
+
+            <div id="scan-post-fields" class="field" hidden>
+              <label for="scan-data" class="field-label">Body POST (form, multipart văn bản hoặc JSON object/mảng)</label>
+              <textarea id="scan-data" name="data" rows="3" class="input mono input-area" placeholder="id=1&amp;Submit=Submit hoặc {&quot;id&quot;:&quot;1&quot;,&quot;Submit&quot;:&quot;Submit&quot;}" autocomplete="off"></textarea>
+              <p class="field-hint">Form/multipart nhập <code>title=demo&amp;note=</code>; multipart thủ công chỉ tạo trường văn bản, không đọc <code>@path</code>. JSON nhận object hoặc mảng, ví dụ <code>[{"id":1}]</code>. Scanner chỉ thay đúng allowlist; tệp đính kèm chỉ được giữ từ request HTTP nhập vào.</p>
+            </div>
+
+            <div class="field">
+              <label for="scan-headers" class="field-label">Header bổ sung (tùy chọn)</label>
+              <textarea id="scan-headers" name="headers" rows="2" class="input mono input-area" placeholder="X-Forwarded-For: 127.0.0.1" autocomplete="off"></textarea>
+              <p class="field-hint">Mỗi dòng một header dạng <code>Tên: giá trị</code>; header nhạy cảm được che khi xuất báo cáo.</p>
+            </div>
+
+            <div class="field">
+              <label for="scan-payloads" class="field-label">Payload tùy chỉnh (tùy chọn)</label>
+              <textarea id="scan-payloads" name="custom_payloads" rows="3" class="input mono input-area" placeholder="1' OR '1'='1&#10;1 AND SLEEP(2)" autocomplete="off"></textarea>
+              <p class="field-hint">Mỗi dòng một payload, tối đa 50 payload và 200 ký tự mỗi payload. Scanner chỉ gửi và so với baseline; payload lỗi mới sẽ được ghi thành tín hiệu.</p>
             </div>
 
             <fieldset class="field fieldset-plain">
@@ -319,8 +475,8 @@
                 <label class="radio-option">
                   <input type="radio" name="mode" value="full">
                   <span>
-                    <strong>Quét đầy đủ 4 nhóm kỹ thuật</strong>
-                    <small>Chạy tuần tự error, boolean, union, timing rồi xuất báo cáo trực quan vào <code>results/</code>.</small>
+                    <strong>Quét đầy đủ các nhóm kỹ thuật</strong>
+                    <small>Chạy tuần tự error, probe, custom (nếu có), boolean, union, timing rồi xuất báo cáo trực quan vào <code>results/</code>.</small>
                   </span>
                 </label>
               </div>
@@ -335,7 +491,7 @@
                     <span>Chọn tệp cookie trong máy</span>
                   </label>
                   <div id="cookie-file-controls" class="cookie-file-controls" hidden>
-                    <input id="scan-cookie-file-input" type="file" accept=".txt,.cookie,text/plain" class="sr-only">
+                    <input id="scan-cookie-file-input" type="file" accept=".txt,.cookie,text/plain" aria-label="Chọn tệp cookie từ máy" hidden>
                     <div class="cookie-file-actions">
                       <button id="btn-pick-cookie-file" type="button" class="btn btn-secondary btn-sm">Chọn tệp từ máy</button>
                       <button id="btn-use-project-cookie" type="button" class="btn btn-quiet btn-sm" hidden>Dùng cookie.txt sẵn có</button>
@@ -367,7 +523,7 @@
               <div class="advanced-grid">
                 <div class="field">
                   <label for="scan-max-requests" class="field-label">Ngân sách request tối đa</label>
-                  <input id="scan-max-requests" type="number" min="1" max="500" step="1" value="100" class="input mono">
+                  <input id="scan-max-requests" type="number" min="1" max="500" step="1" value="300" class="input mono">
                 </div>
                 <div class="field">
                   <label for="scan-delay" class="field-label">Độ trễ giữa request (giây)</label>
@@ -394,14 +550,16 @@
             <h2 class="block-heading">Tiến trình phiên chạy</h2>
             <div id="job-status-header" class="job-status-header">
               <span id="job-state-badge" class="status-badge status-not_tested">Sẵn sàng</span>
-              <span id="job-budget-label" class="mono">0 / 100 request</span>
+              <span id="job-budget-label" class="mono">0 / 300 request</span>
             </div>
             <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="job-progress-bar">
-              <div id="job-progress-fill" class="progress-fill"></div>
+              <progress id="job-progress-fill" class="progress-fill-meter" max="100" value="0" aria-hidden="true"></progress>
             </div>
             <ol id="phase-steps" class="phase-steps">
               <li data-phase="baseline">Baseline</li>
               <li data-phase="error">Error</li>
+              <li data-phase="probe">Auth / Stacked</li>
+              <li data-phase="custom">Tùy chỉnh</li>
               <li data-phase="boolean">Boolean</li>
               <li data-phase="union">Union</li>
               <li data-phase="timing">Timing</li>
@@ -425,6 +583,62 @@
           </section>
         </aside>
       </div>
+
+      <section id="batch-panel" class="side-panel batch-panel" aria-labelledby="batch-heading">
+        <div class="block-header-row">
+          <div>
+            <h2 id="batch-heading" class="block-heading">Quét hàng loạt (Batch)</h2>
+            <p class="field-hint">Chạy tuần tự nhiều mục tiêu lab (tối đa 20 mục tiêu, kiểm tra phạm vi RFC 1918 riêng từng mục tiêu).</p>
+          </div>
+          <span id="batch-state-badge" class="status-badge status-not_tested">Sẵn sàng</span>
+        </div>
+
+        <form id="batch-form" class="batch-form" novalidate>
+          <div class="field">
+            <label for="batch-targets-input" class="field-label">Danh sách mục tiêu (mỗi dòng <code>URL | param1,param2</code> hoặc JSON manifest)</label>
+            <textarea
+              id="batch-targets-input"
+              rows="4"
+              class="input mono input-area"
+              placeholder="http://127.0.0.1:8080/lab/query?id=1 | id&#10;http://127.0.0.1:8080/lab/safe?id=1 | id"
+              autocomplete="off"
+            ></textarea>
+          </div>
+
+          <div class="advanced-grid">
+            <div class="field">
+              <label for="batch-max-total" class="field-sublabel">Trần tổng request phiên Batch</label>
+              <input id="batch-max-total" type="number" min="1" max="2000" step="1" value="600" class="input mono">
+            </div>
+            <div class="field">
+              <label for="batch-per-target-budget" class="field-sublabel">Ngân sách mỗi mục tiêu</label>
+              <input id="batch-per-target-budget" type="number" min="1" max="500" step="1" value="150" class="input mono">
+            </div>
+            <div class="field">
+              <label for="batch-delay" class="field-sublabel">Độ trễ giữa request (giây)</label>
+              <input id="batch-delay" type="number" min="0" max="10" step="0.1" value="0.3" class="input mono">
+            </div>
+          </div>
+
+          <div id="batch-error-banner" class="callout callout-error" role="alert" hidden></div>
+
+          <div class="form-actions">
+            <button id="btn-start-batch" type="submit" class="btn btn-primary btn-sm">Chạy quét hàng loạt</button>
+            <button id="btn-cancel-batch" type="button" class="btn btn-danger btn-sm" hidden>Dừng Batch</button>
+          </div>
+        </form>
+
+        <div class="batch-progress-wrap">
+          <div class="job-status-header">
+            <span class="field-sublabel">Tiến độ hàng đợi</span>
+            <span id="batch-progress-label" class="mono">0 / 0 mục tiêu · 0 / 600 request</span>
+          </div>
+          <progress id="batch-progress-bar" class="progress-fill-meter batch-progress-meter" max="100" value="0" aria-label="Tiến độ Batch"></progress>
+          <ul id="batch-targets-list" class="batch-targets-list">
+            <li class="muted-note">Chưa có mục tiêu Batch nào được chạy.</li>
+          </ul>
+        </div>
+      </section>
     </section>
   </main>
 

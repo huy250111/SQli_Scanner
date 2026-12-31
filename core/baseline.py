@@ -9,6 +9,7 @@ import config
 from analyzer import normalizer
 from core.models import BaselineResult, HttpResponse
 from core.requester import Requester
+from core.target import RequestTemplate, send_built
 
 
 def _median(values: list[float]) -> float:
@@ -35,13 +36,17 @@ def collect(
     *,
     reflect_values: list[str] | None = None,
     samples: int | None = None,
+    template: RequestTemplate | None = None,
 ) -> BaselineResult:
     n = samples if samples is not None else config.BASELINE_SAMPLES
     responses: list[HttpResponse] = []
     normalized: list[str] = []
 
     for _ in range(n):
-        resp = requester.get(url)
+        if template is not None:
+            resp = send_built(requester, template.build())
+        else:
+            resp = requester.get(url)
         if requester.detect_login_redirect(resp):
             raise RuntimeError("session appears lost (login redirect on baseline)")
         if resp.error:

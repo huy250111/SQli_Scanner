@@ -66,6 +66,21 @@ class TestScope(unittest.TestCase):
         with self.assertRaises(scope.ScopeError):
             scope.validate_redirect("http://8.8.8.8/")
 
+    def test_relative_redirect_validated_with_base_url(self) -> None:
+        scope.validate_redirect("/login.php", base_url="http://10.0.0.1/app/")
+        with self.assertRaises(scope.ScopeError):
+            scope.validate_redirect("//8.8.8.8/x", base_url="http://10.0.0.1/app/")
+
+    def test_allowed_hosts_enforced_for_literal_ip(self) -> None:
+        original = config.ALLOWED_HOSTS
+        config.ALLOWED_HOSTS = ("10.0.0.5",)
+        try:
+            scope.validate_url("http://10.0.0.5/")
+            with self.assertRaises(scope.ScopeError):
+                scope.validate_url("http://10.0.0.6/")
+        finally:
+            config.ALLOWED_HOSTS = original
+
 
 if __name__ == "__main__":
     unittest.main()

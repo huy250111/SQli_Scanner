@@ -59,6 +59,8 @@ def main(argv: list[str] | None = None) -> int:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         handlers=handlers,
     )
+    # Transport debug messages can include raw query credentials.
+    logging.getLogger("urllib3").setLevel(logging.WARNING)
 
     out_dir = Path(args.output_dir) if args.output_dir else config.OUTPUT_DIR
     server = create_server(
