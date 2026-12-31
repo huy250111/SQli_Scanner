@@ -5,6 +5,20 @@ import {
   renderTimingChart,
 } from "/static/charts.js";
 
+import { RequestInputState, serializeInputPayload } from "/static/inputs.js";
+import {
+  buildDiffUrl,
+  createSerializedPoller,
+  filterReports,
+  maskSensitiveHeaders,
+  parseBatchTargetsInput,
+  renderBatchStatus,
+  renderDiffResult,
+  validateLocalReportFile,
+} from "/static/batch_diff.js";
+
+const requestInput = new RequestInputState();
+
 const STATUS_LABELS = {
   likely: "Có khả năng (likely)",
   potential: "Tiềm năng (potential)",
@@ -21,7 +35,7 @@ const STATUS_SHORT = {
   not_tested: "not_tested",
 };
 
-const PHASE_ORDER = ["baseline", "error", "boolean", "union", "timing", "report"];
+const PHASE_ORDER = ["baseline", "error", "probe", "custom", "boolean", "union", "timing", "report"];
 
 const state = {
   view: "report",
@@ -36,10 +50,19 @@ const state = {
   expandedObsIndices: new Set(),
   meta: null,
   pollTimer: null,
+  scanPoller: null,
+  batchPoller: null,
+  historyQuery: "",
+  historyStatusFilter: "all",
+  diffOpen: false,
   pickedCookieText: null,
   pickedCookieName: null,
   useProjectCookieFile: null,
   activeModalChart: null,
+  jobRunning: false,
+  scanSubmitting: false,
+  batchRunning: false,
+  batchSubmitting: false,
 };
 
 // ==================== DOM REFS ====================
@@ -52,13 +75,24 @@ const els = {
 
   btnRefreshReports: document.getElementById("btn-refresh-reports"),
   btnOpenLocal: document.getElementById("btn-open-local"),
+  btnToggleDiff: document.getElementById("btn-toggle-diff"),
   localJsonInput: document.getElementById("local-json-input"),
   railMeta: document.getElementById("rail-meta"),
   historyDropdownWrap: document.getElementById("history-dropdown-wrap"),
   historyDropdownBtn: document.getElementById("history-dropdown-btn"),
   historyTriggerContent: document.getElementById("history-trigger-content"),
   historyDropdownPanel: document.getElementById("history-dropdown-panel"),
+  historySearch: document.getElementById("history-search"),
+  historyStatusFilter: document.getElementById("history-status-filter"),
   historyList: document.getElementById("history-list"),
+
+  diffPanel: document.getElementById("diff-panel"),
+  btnCloseDiff: document.getElementById("btn-close-diff"),
+  diffBaseSelect: document.getElementById("diff-base-select"),
+  diffTargetSelect: document.getElementById("diff-target-select"),
+  btnRunDiff: document.getElementById("btn-run-diff"),
+  diffStatusMsg: document.getElementById("diff-status-msg"),
+  diffResultBox: document.getElementById("diff-result-box"),
 
   reportStateBox: document.getElementById("report-state-box"),
   reportSheet: document.getElementById("report-sheet"),
@@ -71,6 +105,7 @@ const els = {
   btnPrintReport: document.getElementById("btn-print-report"),
 
   paramTabs: document.getElementById("param-tabs"),
+  paramPanel: document.getElementById("param-panel"),
   activeParamName: document.getElementById("active-param-name"),
   activeStatusBadge: document.getElementById("active-status-badge"),
   verdictObsCount: document.getElementById("verdict-obs-count"),
@@ -104,9 +139,31 @@ const els = {
   obsEmptyFilter: document.getElementById("obs-empty-filter"),
 
   scanForm: document.getElementById("scan-form"),
+  scanSource: document.getElementById("scan-source"),
+  requestImportControls: document.getElementById("request-import-controls"),
+  scanRequestFile: document.getElementById("scan-request-file"),
+  btnPickRequestFile: document.getElementById("btn-pick-request-file"),
+  btnClearRequestFile: document.getElementById("btn-clear-request-file"),
+  requestFileStatus: document.getElementById("request-file-status"),
+  scanRequestScheme: document.getElementById("scan-request-scheme"),
+  scanRequestCredentials: document.getElementById("scan-request-credentials"),
+  btnPreviewRequest: document.getElementById("btn-preview-request"),
+  requestPreviewStatus: document.getElementById("request-preview-status"),
+  requestPreview: document.getElementById("request-preview"),
   scanUrl: document.getElementById("scan-url"),
   detectedParamsBox: document.getElementById("detected-params-box"),
   scanParamsManual: document.getElementById("scan-params-manual"),
+  scanMethod: document.getElementById("scan-method"),
+  scanLocation: document.getElementById("scan-location"),
+  scanContentType: document.getElementById("scan-content-type"),
+  scanDbms: document.getElementById("scan-dbms"),
+  scanContext: document.getElementById("scan-context"),
+  scanCsrf: document.getElementById("scan-csrf"),
+  scanCsrfRotate: document.getElementById("scan-csrf-rotate"),
+  scanPostFields: document.getElementById("scan-post-fields"),
+  scanData: document.getElementById("scan-data"),
+  scanHeaders: document.getElementById("scan-headers"),
+  scanPayloads: document.getElementById("scan-payloads"),
   scanCookieUseFile: document.getElementById("scan-cookie-use-file"),
   cookieFileControls: document.getElementById("cookie-file-controls"),
   scanCookieFileInput: document.getElementById("scan-cookie-file-input"),
@@ -132,6 +189,20 @@ const els = {
   fullScanResultBox: document.getElementById("full-scan-result-box"),
   jobEventsList: document.getElementById("job-events-list"),
   scopePolicyList: document.getElementById("scope-policy-list"),
+
+  batchPanel: document.getElementById("batch-panel"),
+  batchForm: document.getElementById("batch-form"),
+  batchTargetsInput: document.getElementById("batch-targets-input"),
+  batchMaxTotal: document.getElementById("batch-max-total"),
+  batchPerTargetBudget: document.getElementById("batch-per-target-budget"),
+  batchDelay: document.getElementById("batch-delay"),
+  batchErrorBanner: document.getElementById("batch-error-banner"),
+  btnStartBatch: document.getElementById("btn-start-batch"),
+  btnCancelBatch: document.getElementById("btn-cancel-batch"),
+  batchStateBadge: document.getElementById("batch-state-badge"),
+  batchProgressLabel: document.getElementById("batch-progress-label"),
+  batchProgressBar: document.getElementById("batch-progress-bar"),
+  batchTargetsList: document.getElementById("batch-targets-list"),
 };
 
 // ==================== HELPERS ====================
@@ -306,15 +377,22 @@ function updateHistoryTrigger() {
 
 function renderHistoryList() {
   els.historyList.replaceChildren();
-  const count = state.reports.length;
+  const totalCount = state.reports.length;
+  const filtered = filterReports(state.reports, {
+    query: state.historyQuery,
+    status: state.historyStatusFilter,
+  });
+  const isFiltered = Boolean(state.historyQuery.trim()) || state.historyStatusFilter !== "all";
   els.railMeta.textContent =
-    count > 0
-      ? `${count} phiên quét trong results/`
+    totalCount > 0
+      ? isFiltered
+        ? `Hiển thị ${filtered.length} / ${totalCount} phiên quét`
+        : `${totalCount} phiên quét trong results/`
       : "Chưa có tệp báo cáo nào trong results/";
 
   updateHistoryTrigger();
 
-  if (count === 0) {
+  if (totalCount === 0) {
     const note = document.createElement("p");
     note.className = "muted-note";
     note.textContent = "Chạy phiên quét mới hoặc bấm Mở JSON để xem báo cáo cục bộ.";
@@ -322,7 +400,15 @@ function renderHistoryList() {
     return;
   }
 
-  for (const item of state.reports) {
+  if (filtered.length === 0) {
+    const note = document.createElement("p");
+    note.className = "muted-note";
+    note.textContent = "Không có phiên quét nào khớp với bộ lọc lịch sử.";
+    els.historyList.appendChild(note);
+    return;
+  }
+
+  for (const item of filtered) {
     const a = document.createElement("a");
     a.className = "history-item";
     a.href = `?view=report&report=${encodeURIComponent(item.filename)}`;
@@ -363,12 +449,13 @@ function renderHistoryList() {
   }
 }
 
-async function fetchReportList({ autoOpenFilename = null } = {}) {
+async function fetchReportList({ autoOpenFilename = null, skipAutoOpen = false } = {}) {
   els.railMeta.textContent = "Đang tải danh sách...";
   try {
     const data = await apiJson("/api/reports");
     state.reports = data.reports || [];
     renderHistoryList();
+    populateDiffSelectors();
 
     if (state.reports.length === 0) {
       if (!state.isLocalReport) {
@@ -391,6 +478,8 @@ async function fetchReportList({ autoOpenFilename = null } = {}) {
       }
       return;
     }
+
+    if (skipAutoOpen) return;
 
     const targetName =
       autoOpenFilename && state.reports.some((r) => r.filename === autoOpenFilename)
@@ -422,10 +511,12 @@ async function loadServerReport(filename, { pushHistory = true } = {}) {
   state.expandedObsIndices.clear();
   els.obsSearch.value = "";
   renderHistoryList();
-  if (pushHistory) {
-    syncUrl("report", filename);
-  } else {
-    syncUrl("report", filename, { replace: true });
+  if (state.view === "report") {
+    if (pushHistory) {
+      syncUrl("report", filename);
+    } else {
+      syncUrl("report", filename, { replace: true });
+    }
   }
 
   showReportState("Đang nạp chi tiết báo cáo...", `Tệp: ${filename}`);
@@ -443,10 +534,43 @@ async function loadServerReport(filename, { pushHistory = true } = {}) {
   }
 }
 
+async function openServerReportFromScan(filename) {
+  if (!filename) return;
+  state.isLocalReport = false;
+  switchView("report", { pushHistory: false });
+  await loadServerReport(filename, { pushHistory: true });
+  await fetchReportList({ autoOpenFilename: filename, skipAutoOpen: true });
+}
+
 // ==================== LOCAL JSON UPLOAD ====================
 
 function handleLocalJsonFile(file) {
   if (!file) return;
+  try {
+    validateLocalReportFile(file);
+  } catch (err) {
+    showReportState(
+      `Không thể nạp tệp cục bộ "${file.name}"`,
+      err.message,
+      [
+        {
+          label: "Chọn tệp JSON khác",
+          primary: true,
+          onClick: () => els.localJsonInput.click(),
+        },
+        ...(state.reports.length > 0
+          ? [
+              {
+                label: "Quay lại báo cáo trong results/",
+                primary: false,
+                onClick: () => loadServerReport(state.reports[0].filename),
+              },
+            ]
+          : []),
+      ]
+    );
+    return;
+  }
   file
     .text()
     .then((text) => {
@@ -559,37 +683,81 @@ function renderActiveReport() {
 
   renderBaselineSection(baseline);
 
-  // Parameter tabs
-  els.paramTabs.replaceChildren();
-  if (summaries.length > 1) {
-    els.paramTabs.hidden = false;
-    summaries.forEach((s, idx) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "param-tab";
-      btn.setAttribute("role", "tab");
-      btn.setAttribute("aria-selected", idx === state.activeParamIndex ? "true" : "false");
+  renderParamTabs(summaries);
+  renderActiveParameter(detail);
+}
 
-      const name = document.createElement("span");
-      name.textContent = s.parameter;
-      const badge = document.createElement("span");
-      fillStatusBadge(badge, s.status, { compact: true });
-      btn.append(name, badge);
-      btn.addEventListener("click", () => {
-        state.activeParamIndex = idx;
-        state.techFilter = "all";
-        state.searchQuery = "";
-        state.highlightedObsIdx = null;
-        state.expandedObsIndices.clear();
-        els.obsSearch.value = "";
-        renderActiveReport();
-      });
-      els.paramTabs.appendChild(btn);
-    });
-  } else {
-    els.paramTabs.hidden = true;
+function renderParamTabs(summaries) {
+  const { paramTabs, paramPanel } = els;
+  paramTabs.replaceChildren();
+  paramTabs.hidden = summaries.length < 2;
+  if (paramTabs.hidden) {
+    paramPanel.removeAttribute("role");
+    paramPanel.removeAttribute("tabindex");
+    paramPanel.setAttribute("aria-labelledby", "verdict-heading");
+    return;
   }
 
+  paramPanel.setAttribute("role", "tabpanel");
+  paramPanel.tabIndex = 0;
+  summaries.forEach((summary, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = `param-tab-${idx}`;
+    btn.className = "param-tab";
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-controls", paramPanel.id);
+    const name = document.createElement("span");
+    name.textContent = summary.parameter;
+    const badge = document.createElement("span");
+    fillStatusBadge(badge, summary.status, { compact: true });
+    btn.append(name, badge);
+    btn.addEventListener("click", () => selectParamTab(idx));
+    btn.addEventListener("keydown", (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const count = summaries.length;
+      let next;
+      switch (event.key) {
+        case "ArrowLeft": next = (idx + count - 1) % count; break;
+        case "ArrowRight": next = (idx + 1) % count; break;
+        case "Home": next = 0; break;
+        case "End": next = count - 1; break;
+        default: return;
+      }
+      event.preventDefault();
+      selectParamTab(next);
+    });
+    paramTabs.appendChild(btn);
+  });
+  syncParamTabs();
+}
+
+function syncParamTabs() {
+  for (const [idx, tab] of Array.from(els.paramTabs.children).entries()) {
+    const selected = idx === state.activeParamIndex;
+    tab.tabIndex = selected ? 0 : -1;
+    tab.setAttribute("aria-selected", String(selected));
+    if (selected) els.paramPanel.setAttribute("aria-labelledby", tab.id);
+  }
+}
+
+function selectParamTab(idx) {
+  if (idx !== state.activeParamIndex) {
+    state.activeParamIndex = idx;
+    state.techFilter = "all";
+    state.searchQuery = "";
+    state.highlightedObsIdx = null;
+    state.expandedObsIndices.clear();
+    els.obsSearch.value = "";
+    syncParamTabs();
+    renderActiveParameter(state.activeDetail);
+  }
+  els.paramTabs.children[idx].focus();
+}
+
+function renderActiveParameter(detail) {
+  const summaries = detail.report.summaries || [];
+  const baseline = detail.report.baseline || {};
   const activeSummary = summaries[state.activeParamIndex] || {
     parameter: "(không có tham số)",
     status: "not_tested",
@@ -652,15 +820,13 @@ function renderBaselineSection(baseline) {
       txt.className = "mono";
       txt.textContent = `Cặp ${idx + 1}: ${pct.toFixed(1)}%`;
 
-      const track = document.createElement("div");
-      track.className = "sim-track";
-      track.setAttribute("aria-hidden", "true");
-      const fill = document.createElement("div");
-      fill.className = `sim-fill${pct < 95 ? " sim-fill-warn" : ""}`;
-      fill.style.width = `${pct}%`;
-      track.appendChild(fill);
+      const meter = document.createElement("progress");
+      meter.className = `sim-progress${pct < 95 ? " sim-progress-warn" : ""}`;
+      meter.max = 100;
+      meter.value = Number(pct.toFixed(1));
+      meter.setAttribute("aria-hidden", "true");
 
-      grp.append(txt, track);
+      grp.append(txt, meter);
       els.baselineSimilarityWrap.appendChild(grp);
     });
   }
@@ -683,7 +849,7 @@ function renderVerdictAndSignals(summary, baseline, defaultThreshold) {
     els.confidenceNotesList.appendChild(li);
   }
 
-  const countsByTech = { error: 0, boolean: 0, union: 0, timing: 0 };
+  const countsByTech = { error: 0, probe: 0, boolean: 0, union: 0, timing: 0, custom: 0 };
   for (const o of obs) {
     if (Object.hasOwn(countsByTech, o.technique)) {
       countsByTech[o.technique] += 1;
@@ -714,7 +880,39 @@ function renderVerdictAndSignals(summary, baseline, defaultThreshold) {
     rows.push(["Error (Lỗi cú pháp SQL)", String(countsByTech.error), "signal-clean", "Không phát hiện", "Không có mẫu lỗi DBMS mới so với baseline."]);
   }
 
-  // 2. Boolean
+  // 2. Probe (Auth / Stacked)
+  if (countsByTech.probe > 0 || ev.probe) {
+    const probeCount = countsByTech.probe || Number(ev.probe?.count || 0);
+    const probeErrors = Number(ev.probe?.errors || 0);
+    const probeStatusDiffs = Number(ev.probe?.status_diffs || 0);
+    if (probeErrors > 0) {
+      rows.push([
+        "Probe (Auth / Stacked)",
+        String(probeCount),
+        probeErrors >= 2 ? "signal-hit" : "signal-warn",
+        `Lỗi SQL mới (${probeErrors} ca)`,
+        `Nhóm probe ghi nhận ${probeErrors} ca lỗi SQL mới và ${probeStatusDiffs} ca khác biệt mã HTTP.`,
+      ]);
+    } else if (probeStatusDiffs > 0) {
+      rows.push([
+        "Probe (Auth / Stacked)",
+        String(probeCount),
+        "signal-warn",
+        `Khác biệt HTTP (${probeStatusDiffs} ca)`,
+        `Nhóm probe ghi nhận ${probeStatusDiffs} ca thay đổi mã trạng thái HTTP so với baseline.`,
+      ]);
+    } else {
+      rows.push([
+        "Probe (Auth / Stacked)",
+        String(probeCount),
+        "signal-clean",
+        "Không phát hiện",
+        "Nhóm probe (auth/stacked) không tạo lỗi SQL mới hay khác biệt trạng thái.",
+      ]);
+    }
+  }
+
+  // 3. Boolean
   if (countsByTech.boolean === 0) {
     rows.push(["Boolean (Đúng / Sai)", "0", "signal-skip", "Chưa chạy", baseline.is_stable ? "Dừng sớm do hết ngân sách trước nhóm boolean." : "Bỏ qua do baseline không ổn định."]);
   } else if (ev.boolean && ev.boolean.consistent > 0) {
@@ -772,6 +970,30 @@ function renderVerdictAndSignals(summary, baseline, defaultThreshold) {
     ]);
   }
 
+  // 5. Payload tùy chỉnh (chỉ hiện khi phiên có dùng)
+  if (countsByTech.custom > 0) {
+    const customIds = Object.values(ev.new_errors || {})
+      .flat()
+      .filter((id) => String(id).startsWith("custom_"));
+    if (customIds.length > 0) {
+      rows.push([
+        "Tùy chỉnh (Payload tự nhập)",
+        String(countsByTech.custom),
+        customIds.length >= 2 ? "signal-hit" : "signal-warn",
+        `Lỗi SQL mới (${customIds.length} payload)`,
+        `${customIds.join(", ")}. Payload lỗi mới so với baseline.`,
+      ]);
+    } else {
+      rows.push([
+        "Tùy chỉnh (Payload tự nhập)",
+        String(countsByTech.custom),
+        "signal-clean",
+        "Không phát hiện",
+        "Payload tự nhập không tạo mẫu lỗi DBMS mới so với baseline.",
+      ]);
+    }
+  }
+
   els.signalMatrixBody.replaceChildren();
   for (const [techName, countStr, chipClass, chipText, detailText] of rows) {
     const tr = document.createElement("tr");
@@ -808,7 +1030,8 @@ function focusObservationInTable(idx, summary, baseline, defaultThreshold) {
   renderObservationsTable(summary, baseline, defaultThreshold);
   const row = els.obsTableBody.querySelector(`tr[data-obs-index="${idx}"]`);
   if (row) {
-    row.scrollIntoView({ behavior: "smooth", block: "center" });
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    row.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
   }
 }
 
@@ -895,7 +1118,7 @@ function openChartModal(kind) {
 }
 
 function renderTechFilters(observations) {
-  const counts = { all: observations.length, error: 0, boolean: 0, union: 0, timing: 0 };
+  const counts = { all: observations.length, error: 0, probe: 0, boolean: 0, union: 0, timing: 0, custom: 0 };
   for (const o of observations) {
     if (Object.hasOwn(counts, o.technique)) counts[o.technique] += 1;
   }
@@ -903,10 +1126,14 @@ function renderTechFilters(observations) {
   const options = [
     ["all", `Tất cả (${counts.all})`],
     ["error", `Error (${counts.error})`],
+    ["probe", `Probe (${counts.probe})`],
     ["boolean", `Boolean (${counts.boolean})`],
     ["union", `Union (${counts.union})`],
     ["timing", `Timing (${counts.timing})`],
   ];
+  if (counts.custom > 0) {
+    options.push(["custom", `Tùy chỉnh (${counts.custom})`]);
+  }
 
   els.techFilterGroup.replaceChildren();
   for (const [key, label] of options) {
@@ -919,8 +1146,8 @@ function renderTechFilters(observations) {
       state.techFilter = key;
       renderTechFilters(observations);
       const detail = state.activeDetail;
-      if (detail) {
-        const s = detail.report.summaries[state.activeParamIndex];
+      const s = detail?.report?.summaries?.[state.activeParamIndex];
+      if (detail && s) {
         renderObservationsTable(s, detail.report.baseline, detail.timing_threshold_default);
       }
     });
@@ -933,12 +1160,40 @@ function getObservationMethod(obs) {
   return String(raw).toUpperCase();
 }
 
+const LOCATION_LABELS = {
+  query: "tham số query",
+  form: "trường form",
+  json: "trường JSON",
+  jsonptr: "JSON Pointer",
+  multipart: "trường multipart",
+  header: "header HTTP",
+  cookie: "cookie HTTP",
+  path: "phân đoạn đường dẫn (path)",
+};
+
+function getObservationLocation(obs) {
+  const ev = obs.evidence || {};
+  if (ev.location) return String(ev.location);
+  if (typeof obs.parameter === "string" && obs.parameter.includes(":")) {
+    const prefix = obs.parameter.split(":")[0];
+    if (Object.hasOwn(LOCATION_LABELS, prefix)) return prefix;
+  }
+  if (obs.response?.method === "POST" && typeof obs.parameter === "string" && obs.parameter.includes(":")) {
+    return obs.parameter.split(":")[0];
+  }
+  return "query";
+}
+
 function buildObservationEvidenceLog(obs, summary, baseline, threshold) {
   const resp = obs.response || {};
   const ev = obs.evidence || {};
   const evSum = summary.evidence_summary || {};
   const param = obs.parameter || summary.parameter || "(không rõ)";
   const method = getObservationMethod(obs);
+  const location = getObservationLocation(obs);
+  const context = String(ev.context || "auto");
+  const locationLabel = LOCATION_LABELS[location] || "tham số query";
+  const contextNote = context !== "auto" ? `; ngữ cảnh payload: ${context}` : "";
   const len = Number(resp.response_length || 0);
   const baseLen = Number(baseline?.median_response_length || 0);
   const deltaLen = Math.round(len - baseLen);
@@ -951,7 +1206,7 @@ function buildObservationEvidenceLog(obs, summary, baseline, threshold) {
   let signalTag = "Không có dấu hiệu bất thường";
   const matchedDbms = [];
 
-  if (obs.technique === "error") {
+  if (obs.technique === "error" || obs.technique === "custom") {
     const newErrors = evSum.new_errors || {};
     for (const [dbms, tids] of Object.entries(newErrors)) {
       if (Array.isArray(tids) && tids.includes(obs.test_id)) {
@@ -961,6 +1216,29 @@ function buildObservationEvidenceLog(obs, summary, baseline, threshold) {
     if (matchedDbms.length > 0) {
       flagged = true;
       signalTag = `Khớp lỗi SQL mới (${matchedDbms.map((d) => d.toUpperCase()).join(", ")})`;
+    }
+  } else if (obs.technique === "probe") {
+    const newErrors = evSum.new_errors || {};
+    for (const [dbms, tids] of Object.entries(newErrors)) {
+      if (Array.isArray(tids) && tids.includes(obs.test_id)) {
+        matchedDbms.push(dbms);
+      }
+    }
+    const baseCodes = Array.isArray(baseline?.status_codes) ? baseline.status_codes : [];
+    const statusDiff =
+      Boolean(ev.status_diff) ||
+      (resp.status_code !== null &&
+        resp.status_code !== undefined &&
+        baseCodes.length > 0 &&
+        !baseCodes.includes(resp.status_code));
+    if (matchedDbms.length > 0) {
+      flagged = true;
+      signalTag = `Probe khớp lỗi SQL mới (${matchedDbms.map((d) => d.toUpperCase()).join(", ")})`;
+    } else if (statusDiff) {
+      flagged = true;
+      signalTag = `Probe khác biệt mã HTTP (HTTP ${resp.status_code ?? "ERR"})`;
+    } else {
+      signalTag = "Probe không có dấu hiệu bất thường";
     }
   } else if (obs.technique === "boolean") {
     const bInfo = evSum.boolean;
@@ -1004,7 +1282,7 @@ function buildObservationEvidenceLog(obs, summary, baseline, threshold) {
       ? `HTTP/1.1 ${resp.status_code}`
       : `HTTP ERROR: ${resp.error || "connection failed"}`;
   const respLines = [statusLine];
-  const headers = resp.headers || {};
+  const headers = maskSensitiveHeaders(resp.headers || {});
   for (const [hk, hv] of Object.entries(headers)) {
     respLines.push(`${hk}: ${hv}`);
   }
@@ -1025,6 +1303,9 @@ function buildObservationEvidenceLog(obs, summary, baseline, threshold) {
     matchedDbms,
     param,
     method,
+    location,
+    locationLabel,
+    context,
     payload,
     excerpt,
     len,
@@ -1052,12 +1333,12 @@ function renderEvidenceContent(container, obs, summary, evidenceLog, threshold) 
   const evSum = summary.evidence_summary || {};
   const resp = obs.response || {};
 
-  if (obs.technique === "error" && evidenceLog.flagged) {
+  if ((obs.technique === "error" || obs.technique === "custom") && evidenceLog.flagged) {
     const dbmsText = evidenceLog.matchedDbms.map((d) => d.toUpperCase()).join(", ");
     prose.append(
       document.createTextNode("Chèn giá trị "),
       payloadCode,
-      document.createTextNode(" vào tham số query "),
+      document.createTextNode(` vào ${evidenceLog.locationLabel} `),
       paramStrong,
       document.createTextNode(` đã sinh ra lỗi ${dbmsText} trong HTTP response:`)
     );
@@ -1074,6 +1355,34 @@ function renderEvidenceContent(container, obs, summary, evidenceLog, threshold) 
       note.textContent = `Báo cáo này được quét trước khi bật lưu trích đoạn HTTP response (phản hồi giảm từ ${Math.round(evidenceLog.baseLen)} B xuống ${evidenceLog.len} B, SHA-256: ${resp.body_hash || "N/A"}). Hãy chạy lại quét mới để hiển thị nguyên văn đoạn lỗi từ HTTP response.`;
       container.appendChild(note);
     }
+  } else if (obs.technique === "probe" && evidenceLog.flagged) {
+    if (evidenceLog.matchedDbms.length > 0) {
+      const dbmsText = evidenceLog.matchedDbms.map((d) => d.toUpperCase()).join(", ");
+      prose.append(
+        document.createTextNode("Mẫu Probe (Auth / Stacked) "),
+        payloadCode,
+        document.createTextNode(` vào ${evidenceLog.locationLabel} `),
+        paramStrong,
+        document.createTextNode(` đã sinh ra lỗi SQL mới (${dbmsText}) trong HTTP response:`)
+      );
+    } else {
+      prose.append(
+        document.createTextNode("Mẫu Probe (Auth / Stacked) "),
+        payloadCode,
+        document.createTextNode(` vào ${evidenceLog.locationLabel} `),
+        paramStrong,
+        document.createTextNode(
+          ` ghi nhận khác biệt mã trạng thái HTTP (${resp.status_code ?? "ERR"}, độ dài ${evidenceLog.len} B, chênh ${evidenceLog.deltaLen >= 0 ? "+" : ""}${evidenceLog.deltaLen} B).`
+        )
+      );
+    }
+    container.appendChild(prose);
+    if (evidenceLog.excerpt) {
+      const ex = document.createElement("code");
+      ex.className = "ev-response-excerpt";
+      ex.textContent = evidenceLog.excerpt;
+      container.appendChild(ex);
+    }
   } else if (obs.technique === "union" && evidenceLog.flagged) {
     const canaryCode = document.createElement("code");
     canaryCode.className = "ev-payload-pill ev-payload-clean";
@@ -1081,7 +1390,7 @@ function renderEvidenceContent(container, obs, summary, evidenceLog, threshold) 
     prose.append(
       document.createTextNode("Chèn giá trị "),
       payloadCode,
-      document.createTextNode(" vào tham số query "),
+      document.createTextNode(` vào ${evidenceLog.locationLabel} `),
       paramStrong,
       document.createTextNode(` đã làm xuất hiện chuỗi canary `),
       canaryCode,
@@ -1111,7 +1420,7 @@ function renderEvidenceContent(container, obs, summary, evidenceLog, threshold) 
       payloadCode,
       document.createTextNode(" (nhánh "),
       document.createTextNode(`${ev.branch || "?"} vòng ${ev.round ?? obs.iteration}`),
-      document.createTextNode(") vào tham số query "),
+      document.createTextNode(`) vào ${evidenceLog.locationLabel} `),
       paramStrong,
       document.createTextNode(
         ` ghi nhận sai khác phản hồi có hệ thống (${bInfo.consistent}/${bInfo.total_rounds} vòng nhất quán; độ dài ${evidenceLog.len} B, chênh ${evidenceLog.deltaLen >= 0 ? "+" : ""}${evidenceLog.deltaLen} B${simNote}).`
@@ -1125,7 +1434,7 @@ function renderEvidenceContent(container, obs, summary, evidenceLog, threshold) 
     prose.append(
       document.createTextNode("Chèn giá trị "),
       payloadCode,
-      document.createTextNode(" vào tham số query "),
+      document.createTextNode(` vào ${evidenceLog.locationLabel} `),
       paramStrong,
       document.createTextNode(" tạo ra độ trễ HTTP response "),
       timePill,
@@ -1138,7 +1447,7 @@ function renderEvidenceContent(container, obs, summary, evidenceLog, threshold) 
     prose.append(
       document.createTextNode("Chèn giá trị "),
       payloadCode,
-      document.createTextNode(" vào tham số query "),
+      document.createTextNode(` vào ${evidenceLog.locationLabel} `),
       paramStrong,
       document.createTextNode(
         ` không ghi nhận lỗi SQL hay dấu hiệu bất thường trong HTTP response (HTTP ${resp.status_code ?? "ERR"}, độ dài ${evidenceLog.len} B, thời gian ${fmtLatency(evidenceLog.rTime)}).`
@@ -1146,6 +1455,12 @@ function renderEvidenceContent(container, obs, summary, evidenceLog, threshold) 
     );
     container.appendChild(prose);
   }
+
+  // Bổ sung dòng ngữ cảnh kỹ thuật của điểm chèn (method/location/context)
+  const metaLine = document.createElement("p");
+  metaLine.className = "ev-missing-note";
+  metaLine.textContent = `Điểm chèn: ${evidenceLog.locationLabel} (${evidenceLog.location}) · Phương thức: ${evidenceLog.method} · Ngữ cảnh payload: ${evidenceLog.context}`;
+  container.appendChild(metaLine);
 
   // Collapsible "Request / Response" raw HTTP viewer (matching reference screenshot)
   const details = document.createElement("details");
@@ -1161,7 +1476,7 @@ function renderEvidenceContent(container, obs, summary, evidenceLog, threshold) 
   reqPane.className = "req-resp-pane";
   const reqLbl = document.createElement("span");
   reqLbl.className = "req-resp-label";
-  reqLbl.textContent = "HTTP Request";
+  reqLbl.textContent = "HTTP Request — Bản tái dựng từ metadata (không phải wire capture)";
   const reqPre = document.createElement("pre");
   reqPre.className = "req-resp-pre";
   reqPre.textContent = evidenceLog.rawRequest;
@@ -1233,16 +1548,64 @@ function buildVulnerabilityDescription(obs, summary, evidenceLog, threshold) {
     };
   }
 
-  return {
-    isLikely: false,
-    title: `Cảnh báo trễ phản hồi bất thường (nghi ngờ Time-based SQLi, CWE-89) trên "${param}" (${method})`,
-    description: `Mẫu thử chứa hàm trễ (${obs.evidence?.payload || "SLEEP"}) trên tham số "${param}" tạo ra độ trễ vượt ngưỡng thống kê ${fmtLatency(threshold)}. Phiên bản V1 chỉ ghi nhận ở mức giám sát độ trễ và chưa tự kết luận lỗ hổng tuyệt đối.`,
-    impact: `Nếu nguyên nhân trễ xuất phát từ việc DBMS thực thi hàm trễ do người dùng chèn vào, kẻ tấn công có thể khai thác Time-based Blind SQL Injection để trích xuất dữ liệu theo thời gian phản hồi.`,
-    remediation: `Kiểm chứng thủ công trong phòng lab để loại trừ nhiễu mạng/tải máy chủ, đồng thời sử dụng Prepared Statements và thiết lập giới hạn thời gian thực thi truy vấn.`,
-  };
+  if (obs.technique === "probe") {
+    const dbmsList =
+      evidenceLog.matchedDbms.length > 0
+        ? evidenceLog.matchedDbms.map((d) => d.toUpperCase()).join(", ")
+        : Object.keys(evSum.new_errors || {}).map((d) => d.toUpperCase()).join(", ");
+    return {
+      isLikely,
+      title: `Tín hiệu Probe SQLi (Auth / Stacked, CWE-89) trên tham số "${param}" (${method})`,
+      description: dbmsList
+        ? `Mẫu Probe (${obs.evidence?.payload || "probe"}) trên tham số "${param}" kích hoạt thông báo lỗi SQL mới (${dbmsList}) không có trong baseline.`
+        : `Mẫu Probe (${obs.evidence?.payload || "probe"}) trên tham số "${param}" làm thay đổi mã trạng thái hoặc cấu trúc phản hồi HTTP so với baseline.`,
+      impact: `Nếu đầu vào can thiệp trực tiếp vào mệnh đề điều kiện hoặc cho phép ghép lệnh SQL, kẻ tấn công có thể vượt qua xác thực hoặc thực thi câu lệnh ngoài ý muốn.`,
+      remediation: `Sử dụng Prepared Statements / truy vấn tham số hóa, vô hiệu hóa multi-statement nếu không cần thiết và kiểm tra chặt kiểu dữ liệu đầu vào.`,
+    };
+  }
+
+  if (obs.technique === "custom") {
+    return {
+      isLikely,
+      title: `Tín hiệu từ test-input tùy chỉnh (CWE-89) trên tham số "${param}" (${method})`,
+      description: `Giá trị tùy chỉnh (${obs.evidence?.payload || "custom"}) gửi tới "${param}" làm phát sinh mẫu lỗi CSDL mới không xuất hiện ở baseline.`,
+      impact: `Cho thấy đầu vào người dùng có thể tác động tới cú pháp truy vấn SQL ở phía máy chủ.`,
+      remediation: `Áp dụng truy vấn tham số hóa (Prepared Statements), kiểm tra đầu vào theo allowlist và ẩn thông báo lỗi SQL chi tiết.`,
+    };
+  }
+
+  if (obs.technique === "timing") {
+    return {
+      isLikely: false,
+      title: `Cảnh báo trễ phản hồi bất thường (nghi ngờ Time-based SQLi, CWE-89) trên "${param}" (${method})`,
+      description: `Mẫu thử chứa hàm trễ (${obs.evidence?.payload || "SLEEP"}) trên tham số "${param}" tạo ra độ trễ vượt ngưỡng thống kê ${fmtLatency(threshold)}. Phiên bản V1 chỉ ghi nhận ở mức giám sát độ trễ và chưa tự kết luận lỗ hổng tuyệt đối.`,
+      impact: `Nếu nguyên nhân trễ xuất phát từ việc DBMS thực thi hàm trễ do người dùng chèn vào, kẻ tấn công có thể khai thác Time-based Blind SQL Injection để trích xuất dữ liệu theo thời gian phản hồi.`,
+      remediation: `Kiểm chứng thủ công trong phòng lab để loại trừ nhiễu mạng/tải máy chủ, đồng thời sử dụng Prepared Statements và thiết lập giới hạn thời gian thực thi truy vấn.`,
+    };
+  }
+
+  return null;
+}
+
+function handleObsSearchInput() {
+  state.searchQuery = els.obsSearch.value;
+  const summaries = state.activeDetail?.report?.summaries;
+  if (!Array.isArray(summaries) || summaries.length === 0) return;
+  const s = summaries[state.activeParamIndex];
+  if (!s) return;
+  renderObservationsTable(
+    s,
+    state.activeDetail.report.baseline,
+    state.activeDetail.timing_threshold_default
+  );
 }
 
 function renderObservationsTable(summary, baseline, defaultThreshold) {
+  if (!summary) {
+    els.obsTableBody.replaceChildren();
+    els.obsEmptyFilter.hidden = false;
+    return;
+  }
   const obsList = summary.observations || [];
   const baseLen = Number(baseline?.median_response_length || 0);
   const threshold = Number(summary.evidence_summary?.timing?.threshold ?? defaultThreshold ?? 0.76);
@@ -1259,7 +1622,7 @@ function renderObservationsTable(summary, baseline, defaultThreshold) {
     const paramName = obs.parameter || summary.parameter || "";
     const methodName = getObservationMethod(obs);
     if (q) {
-      const hay = `${obs.test_id} ${obs.technique} ${methodName} ${paramName} ${payload} ${obs.evidence?.name || ""}`.toLowerCase();
+      const hay = `${obs.test_id} ${obs.technique} ${methodName} ${paramName} ${payload} ${obs.evidence?.name || ""} ${getObservationLocation(obs)} ${obs.evidence?.context || ""}`.toLowerCase();
       if (!hay.includes(q)) return;
     }
 
@@ -1286,11 +1649,13 @@ function renderObservationsTable(summary, baseline, defaultThreshold) {
     techTag.textContent = obs.technique;
     tdTech.appendChild(techTag);
 
+    const locationName = getObservationLocation(obs);
     const tdMethod = document.createElement("td");
     tdMethod.dataset.label = "Method";
     const methodTag = document.createElement("span");
     methodTag.className = "method-tag";
-    methodTag.textContent = methodName;
+    methodTag.textContent = `${methodName} · ${locationName}`;
+    methodTag.title = `Phương thức ${methodName} · điểm chèn ${locationName} · ngữ cảnh ${obs.evidence?.context || "auto"}`;
     tdMethod.appendChild(methodTag);
 
     const tdParam = document.createElement("td");
@@ -1467,9 +1832,21 @@ async function fetchMeta() {
 
     // Populate defaults
     if (meta.defaults) {
-      els.scanMaxRequests.value = String(meta.defaults.max_requests ?? 100);
+      els.scanMaxRequests.value = String(meta.defaults.max_requests ?? 300);
       els.scanDelay.value = String(meta.defaults.delay ?? 0.3);
       els.scanTimeout.value = String(meta.defaults.timeout ?? 10);
+      if (els.scanMethod) els.scanMethod.value = meta.defaults.method || "GET";
+      if (els.scanLocation) els.scanLocation.value = meta.defaults.default_location || "query";
+      if (els.scanContentType) els.scanContentType.value = meta.defaults.content_type || "form";
+      if (els.scanDbms) els.scanDbms.value = meta.defaults.dbms || "auto";
+      if (els.scanContext) els.scanContext.value = meta.defaults.context || "auto";
+      if (els.scanCsrfRotate && typeof meta.defaults.csrf_rotate === "boolean") {
+        els.scanCsrfRotate.checked = meta.defaults.csrf_rotate;
+      }
+      if (els.batchMaxTotal && typeof meta.max_batch_total_requests === "number") {
+        els.batchMaxTotal.max = String(meta.max_batch_total_requests);
+      }
+      if (typeof syncScanMethodUI === "function") syncScanMethodUI();
     }
 
     // Show quick project cookie.txt helper if present in project root
@@ -1484,6 +1861,9 @@ async function fetchMeta() {
       ["Dải IP (CIDR)", (meta.allowed_cidrs || []).join(", ")],
       ["Cho phép Loopback", meta.allow_loopback ? "Bật (127.0.0.1)" : "Tắt (chỉ mạng lab)"],
       ["Chính sách trùng tham số", meta.duplicate_param_policy || "reject"],
+      ["Vị trí chèn", (meta.injection_locations || ["query"]).join(", ")],
+      ["Hồ sơ DBMS", (meta.payload_profiles || ["auto"]).join(", ")],
+      ["Ngữ cảnh payload", (meta.payload_contexts || ["auto"]).join(", ")],
     ];
     els.scopePolicyList.replaceChildren();
     for (const [k, v] of rows) {
@@ -1503,7 +1883,161 @@ async function fetchMeta() {
 
 // ==================== SCAN RUNNER ====================
 
+function getSelectedScanParams() {
+  const checked = Array.from(
+    els.detectedParamsBox.querySelectorAll('input[name="detected_param"]:checked')
+  ).map(input => input.value);
+  if (requestInput.source === "import") return checked;
+  const manual = els.scanParamsManual.value.split(",").map(value => value.trim()).filter(Boolean);
+  return manual.length ? [...new Set(manual)] : checked;
+}
+
+function resetRequestPreviewUI() {
+  els.scanParamsManual.value = "";
+  els.detectedParamsBox.replaceChildren();
+  const note = document.createElement("span");
+  note.className = "muted-note";
+  note.textContent = requestInput.source === "import"
+    ? "Xem trước request rồi tự chọn các điểm chèn được phép kiểm tra."
+    : "Nhập URL để tách lại tham số hoặc nhập allowlist thủ công.";
+  els.detectedParamsBox.appendChild(note);
+  els.requestPreview.replaceChildren();
+  els.requestPreview.hidden = true;
+  els.requestPreviewStatus.textContent = "Chỉ phân tích bằng API cục bộ, không gửi request đến mục tiêu. Chưa xem trước.";
+}
+
+function updateRequestInputUI() {
+  const imported = requestInput.source === "import";
+  const busy = state.jobRunning || state.scanSubmitting;
+  els.requestImportControls.hidden = !imported;
+  for (const field of [els.scanUrl, els.scanMethod, els.scanData, els.scanHeaders,
+    els.scanCookieUseFile, els.scanCookieFileInput, els.btnPickCookieFile,
+    els.btnUseProjectCookie, els.btnClearCookieFile]) {
+    field.disabled = imported;
+  }
+  els.scanContentType.disabled = imported || els.scanMethod.value !== "POST";
+  els.scanCookieRaw.disabled = imported || els.scanCookieUseFile.checked;
+  els.btnToggleCookieVis.disabled = imported || els.scanCookieUseFile.checked;
+  els.scanParamsManual.disabled = imported;
+  if (!requestInput.reading && !requestInput.requestBase64) {
+    els.requestFileStatus.textContent = "Chưa chọn tệp request. Giới hạn 32 KiB.";
+  }
+  els.btnPickRequestFile.disabled = requestInput.previewing;
+  els.btnClearRequestFile.hidden = !requestInput.requestBase64 && !requestInput.reading;
+  els.btnPreviewRequest.disabled = !imported || !requestInput.requestBase64
+    || requestInput.reading || requestInput.previewing;
+  els.btnPreviewRequest.textContent = requestInput.previewing ? "Đang phân tích cấu trúc…" : "Xem trước cấu trúc";
+  els.requestImportControls.setAttribute("aria-busy", String(requestInput.reading || requestInput.previewing));
+  els.btnStartScan.disabled = busy || (imported && !requestInput.canStart(getSelectedScanParams()));
+}
+
+function changeRequestSource() {
+  requestInput.setSource(els.scanSource.value);
+  els.scanRequestScheme.value = "";
+  els.scanRequestCredentials.checked = false;
+  els.scanRequestFile.value = "";
+  els.requestFileStatus.textContent = "Chưa chọn tệp request. Giới hạn 32 KiB.";
+  resetRequestPreviewUI();
+  showScanError("");
+  syncScanMethodUI();
+}
+
+function changeRequestOptions() {
+  requestInput.setOptions(els.scanRequestScheme.value, els.scanRequestCredentials.checked);
+  resetRequestPreviewUI();
+  showScanError("");
+  updateRequestInputUI();
+}
+
+async function loadRequestFile() {
+  const file = els.scanRequestFile.files?.[0];
+  if (!file) return;
+  resetRequestPreviewUI();
+  showScanError("");
+  const pending = requestInput.loadFile(file);
+  els.scanRequestFile.value = "";
+  els.requestFileStatus.textContent = requestInput.reading ? "Đang đọc bytes request…" : "Chưa chọn tệp request hợp lệ.";
+  updateRequestInputUI();
+  try {
+    if (await pending) {
+      els.requestFileStatus.textContent = `Đã đọc request (${file.size.toLocaleString("vi-VN")} B). Nội dung chỉ giữ trong bộ nhớ.`;
+    }
+  } catch (error) {
+    showScanError(error.message);
+  } finally {
+    updateRequestInputUI();
+  }
+}
+
+function renderRequestPreview() {
+  const preview = requestInput.preview;
+  if (!preview) return;
+  const rows = [
+    ["Phương thức", preview.method],
+    ["Origin và đường dẫn đã lọc", preview.url],
+    ["Kiểu body", preview.content_type || "Không có body"],
+    ["Số part / tệp", `${preview.parts_count} / ${preview.files_count}`],
+    ["Tổng bytes tệp", fmtBytes(preview.files_bytes)],
+    ["Thông tin xác thực", preview.credentials_included ? "Có dùng theo xác nhận" : "Đã loại bỏ"],
+  ];
+  els.requestPreview.replaceChildren();
+  for (const [name, value] of rows) {
+    const row = document.createElement("div");
+    row.className = "policy-row";
+    const dt = document.createElement("dt");
+    const dd = document.createElement("dd");
+    dt.textContent = name;
+    dd.textContent = value;
+    row.append(dt, dd);
+    els.requestPreview.appendChild(row);
+  }
+  els.requestPreview.hidden = false;
+  els.detectedParamsBox.replaceChildren();
+  for (const point of preview.points) {
+    const label = document.createElement("label");
+    label.className = "param-check";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.name = "detected_param";
+    input.value = point;
+    input.checked = false;
+    input.addEventListener("change", syncManualFromCheckboxes);
+    const text = document.createElement("span");
+    text.textContent = point;
+    label.append(input, text);
+    els.detectedParamsBox.appendChild(label);
+  }
+  if (!preview.points.length) {
+    const note = document.createElement("span");
+    note.className = "muted-note";
+    note.textContent = "Request không có điểm chèn được hỗ trợ. Hãy chọn request khác.";
+    els.detectedParamsBox.appendChild(note);
+  }
+  els.requestPreviewStatus.textContent = `Đã phân tích cấu trúc, chưa gửi tới mục tiêu. Có ${preview.points.length} điểm chèn; hãy tự chọn allowlist trước khi chạy.`;
+}
+
+async function previewImportedRequest() {
+  resetRequestPreviewUI();
+  showScanError("");
+  const pending = requestInput.requestPreview(payload => apiJson("/api/request/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: serializeInputPayload(payload),
+  }));
+  els.requestPreviewStatus.textContent = "Đang phân tích cấu trúc bằng API cục bộ, không gửi tới mục tiêu…";
+  updateRequestInputUI();
+  try {
+    if (await pending) renderRequestPreview();
+  } catch (error) {
+    els.requestPreviewStatus.textContent = "Chưa có bản xem trước hợp lệ. Sửa lỗi rồi xem trước lại.";
+    showScanError(error.message);
+  } finally {
+    updateRequestInputUI();
+  }
+}
+
 function parseQueryParamsFromInput() {
+  if (requestInput.source === "import") return;
   const raw = els.scanUrl.value.trim();
   els.detectedParamsBox.replaceChildren();
 
@@ -1569,6 +2103,7 @@ function syncManualFromCheckboxes() {
     els.detectedParamsBox.querySelectorAll('input[name="detected_param"]:checked')
   ).map((el) => el.value);
   els.scanParamsManual.value = checked.join(", ");
+  updateRequestInputUI();
 }
 
 function getSelectedMode() {
@@ -1580,6 +2115,23 @@ function updateSubmitLabel() {
   const mode = getSelectedMode();
   els.btnStartScan.textContent =
     mode === "full" ? "Chạy quét đầy đủ" : "Chạy kiểm tra Baseline";
+}
+
+function syncScanMethodUI() {
+  const method = (els.scanMethod?.value || "GET").toUpperCase();
+  const isPost = method === "POST";
+  if (els.scanPostFields) els.scanPostFields.hidden = !isPost;
+  if (els.scanContentType) els.scanContentType.disabled = !isPost;
+  if (requestInput.source === "manual" && !isPost && els.scanLocation && ["form", "json", "jsonptr", "multipart"].includes(els.scanLocation.value)) {
+    els.scanLocation.value = "query";
+  }
+  if (els.scanData) {
+    els.scanData.placeholder =
+      els.scanContentType?.value === "json"
+        ? '{"id":"1","Submit":"Submit"}'
+        : "title=demo&note=";
+  }
+  updateRequestInputUI();
 }
 
 function showScanError(msg) {
@@ -1605,14 +2157,15 @@ function renderJobStatus(job) {
   fillStatusBadge(els.jobStateBadge, badgeType, { customText: badgeLabel });
 
   const sent = Number(job.requests_sent || 0);
-  const budget = Math.max(1, Number(job.request_budget || 100));
+  const budget = Math.max(1, Number(job.request_budget || 300));
   const pct = Math.min(100, Math.round((sent / budget) * 100));
   els.jobBudgetLabel.textContent = `${sent} / ${budget} request`;
   els.jobProgressBar.setAttribute("aria-valuenow", String(pct));
-  els.jobProgressFill.style.transform = `scaleX(${pct / 100})`;
+  els.jobProgressFill.value = pct;
 
   const isRunning = jobState === "running";
-  els.btnStartScan.disabled = isRunning;
+  state.jobRunning = isRunning;
+  updateRequestInputUI();
   els.btnCancelScan.hidden = !isRunning;
 
   // Phase stepper
@@ -1689,8 +2242,7 @@ function renderJobStatus(job) {
     openBtn.className = "btn btn-primary btn-sm";
     openBtn.textContent = "Mở báo cáo trực quan";
     openBtn.addEventListener("click", () => {
-      switchView("report");
-      fetchReportList({ autoOpenFilename: job.report_filename });
+      openServerReportFromScan(job.report_filename);
     });
 
     els.fullScanResultBox.append(p1, ul, openBtn);
@@ -1722,35 +2274,52 @@ function renderJobStatus(job) {
 }
 
 function stopPolling() {
+  if (state.scanPoller) {
+    state.scanPoller.stop();
+  }
   if (state.pollTimer) {
-    window.clearInterval(state.pollTimer);
+    window.clearTimeout(state.pollTimer);
     state.pollTimer = null;
   }
 }
 
 function startPolling() {
   stopPolling();
-  state.pollTimer = window.setInterval(async () => {
-    try {
-      const job = await apiJson("/api/scan/status");
+  state.scanPoller = createSerializedPoller({
+    fetchFn: () => apiJson("/api/scan/status"),
+    intervalMs: 700,
+    maxRetries: 3,
+    onData: async (job) => {
       renderJobStatus(job);
-      if (job.state !== "running") {
-        stopPolling();
-        if (job.state === "completed" && job.mode === "full" && job.report_filename) {
-          await fetchReportList({ autoOpenFilename: job.report_filename });
-        }
+      if (job.state !== "running" && job.state === "completed" && job.mode === "full" && job.report_filename) {
+        await fetchReportList({
+          autoOpenFilename: job.report_filename,
+          skipAutoOpen: state.view !== "report",
+        });
       }
-    } catch {
-      stopPolling();
-    }
-  }, 700);
+    },
+    onShouldContinue: (job) => job.state === "running",
+    onRetryError: (_err, attempt, maxRetries) => {
+      showScanError(`Tạm mất kết nối tới máy chủ quét (thử lại ${attempt}/${maxRetries})...`);
+    },
+    onGiveUp: (_err, maxRetries) => {
+      state.jobRunning = false;
+      updateRequestInputUI();
+      els.btnCancelScan.hidden = true;
+      fillStatusBadge(els.jobStateBadge, "inconclusive", { customText: "Mất kết nối" });
+      showScanError(
+        `Mất kết nối tới máy chủ quét sau ${maxRetries} lần thử lại. Hãy kiểm tra web_ui.py và bấm chạy lại.`
+      );
+    },
+  });
+  state.scanPoller.start();
 }
 
 function updateCookieModeUI() {
   const useFile = els.scanCookieUseFile.checked;
   els.cookieFileControls.hidden = !useFile;
-  els.scanCookieRaw.disabled = useFile;
-  els.btnToggleCookieVis.disabled = useFile;
+  els.scanCookieRaw.disabled = useFile || requestInput.source === "import";
+  els.btnToggleCookieVis.disabled = useFile || requestInput.source === "import";
   const directBox = els.scanCookieRaw.closest(".cookie-direct-box");
   if (directBox) {
     directBox.classList.toggle("is-disabled", useFile);
@@ -1774,71 +2343,267 @@ function updateCookieModeUI() {
 async function handleScanSubmit(ev) {
   ev.preventDefault();
   showScanError("");
+  if (state.jobRunning || state.scanSubmitting) return;
 
-  const url = els.scanUrl.value.trim();
-  const manualList = els.scanParamsManual.value
-    .split(",")
-    .map((p) => p.trim())
-    .filter(Boolean);
-  const checkedList = Array.from(
-    els.detectedParamsBox.querySelectorAll('input[name="detected_param"]:checked')
-  ).map((el) => el.value);
-  const params = manualList.length > 0 ? manualList : checkedList;
-
-  if (!url) {
-    showScanError("Vui lòng nhập URL mục tiêu trước khi chạy.");
-    els.scanUrl.focus();
-    return;
-  }
-  if (params.length === 0) {
+  const imported = requestInput.source === "import";
+  const params = getSelectedScanParams();
+  if (!params.length) {
     showScanError("Vui lòng chọn ít nhất một tham số trong allowlist.");
     return;
   }
-
-  let cookieFile = null;
-  let cookieString = null;
-  let cookieSourceName = null;
-
-  if (els.scanCookieUseFile.checked) {
-    if (state.pickedCookieText) {
-      cookieString = state.pickedCookieText;
-      cookieSourceName = state.pickedCookieName;
-    } else if (state.useProjectCookieFile) {
-      cookieFile = state.useProjectCookieFile;
-    } else {
-      showScanError("Bạn đã bật tùy chọn tệp cookie trong máy nhưng chưa chọn tệp nào. Hãy chọn tệp hoặc bỏ tích để nhập trực tiếp.");
-      els.btnPickCookieFile.focus();
-      return;
-    }
-  } else {
-    const rawTyped = els.scanCookieRaw.value.trim();
-    if (rawTyped) {
-      cookieString = rawTyped;
-    }
-  }
-
-  const payload = {
-    url,
+  const options = {
     params,
     mode: getSelectedMode(),
-    cookie_file: cookieFile,
-    cookie_string: cookieString,
-    cookie_source_name: cookieSourceName,
-    max_requests: Number(els.scanMaxRequests.value || 100),
+    location: els.scanLocation?.value || "query",
+    dbms: els.scanDbms?.value || "auto",
+    context: els.scanContext?.value || "auto",
+    csrf_field: els.scanCsrf?.value.trim() || null,
+    csrf_rotate: Boolean(els.scanCsrfRotate?.checked),
+    custom_payloads: els.scanPayloads?.value.trim() || null,
+    max_requests: Number(els.scanMaxRequests.value || 300),
     delay: Number(els.scanDelay.value || 0.3),
     timeout: Number(els.scanTimeout.value || 10),
   };
 
   try {
+    let payload;
+    if (imported) {
+      payload = requestInput.scanPayload(options);
+    } else {
+      const url = els.scanUrl.value.trim();
+      if (!url) {
+        showScanError("Vui lòng nhập URL mục tiêu trước khi chạy.");
+        els.scanUrl.focus();
+        return;
+      }
+      let cookieFile = null;
+      let cookieString = null;
+      let cookieSourceName = null;
+      if (els.scanCookieUseFile.checked) {
+        if (state.pickedCookieText) {
+          cookieString = state.pickedCookieText;
+          cookieSourceName = state.pickedCookieName;
+        } else if (state.useProjectCookieFile) {
+          cookieFile = state.useProjectCookieFile;
+        } else {
+          showScanError("Bạn đã bật tùy chọn tệp cookie trong máy nhưng chưa chọn tệp nào. Hãy chọn tệp hoặc bỏ tích để nhập trực tiếp.");
+          els.btnPickCookieFile.focus();
+          return;
+        }
+      } else {
+        cookieString = els.scanCookieRaw.value.trim() || null;
+      }
+      const method = (els.scanMethod?.value || "GET").toUpperCase();
+      payload = {
+        ...options,
+        url,
+        method,
+        content_type: els.scanContentType?.value || "form",
+        data: method === "POST" ? els.scanData?.value.trim() || null : null,
+        headers: els.scanHeaders?.value.trim() || null,
+        cookie_file: cookieFile,
+        cookie_string: cookieString,
+        cookie_source_name: cookieSourceName,
+      };
+    }
+    // UTF-8 bytes, not JS string length: the existing API envelope cap is 64 KiB.
+    const body = serializeInputPayload(payload);
+    state.scanSubmitting = true;
+    updateRequestInputUI();
     const job = await apiJson("/api/scan", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body,
     });
     renderJobStatus(job);
     startPolling();
+  } catch (error) {
+    showScanError(error.message);
+  } finally {
+    state.scanSubmitting = false;
+    updateRequestInputUI();
+  }
+}
+
+// ==================== REPORT DIFF ====================
+
+function populateDiffSelectors() {
+  if (!els.diffBaseSelect || !els.diffTargetSelect) return;
+  const prevBase = els.diffBaseSelect.value;
+  const prevTarget = els.diffTargetSelect.value;
+  const reports = state.reports || [];
+
+  for (const sel of [els.diffBaseSelect, els.diffTargetSelect]) {
+    sel.replaceChildren();
+    if (reports.length === 0) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "(Chưa có báo cáo)";
+      sel.appendChild(opt);
+      continue;
+    }
+    for (const r of reports) {
+      const opt = document.createElement("option");
+      opt.value = r.filename;
+      opt.textContent = `${r.filename} (${r.overall_status})`;
+      sel.appendChild(opt);
+    }
+  }
+
+  if (reports.length > 0) {
+    els.diffBaseSelect.value = reports.some((r) => r.filename === prevBase)
+      ? prevBase
+      : reports[Math.min(1, reports.length - 1)].filename;
+    els.diffTargetSelect.value = reports.some((r) => r.filename === prevTarget)
+      ? prevTarget
+      : reports[0].filename;
+  }
+}
+
+function setDiffPanelOpen(open) {
+  state.diffOpen = Boolean(open);
+  if (els.diffPanel) els.diffPanel.hidden = !state.diffOpen;
+  if (els.btnToggleDiff) els.btnToggleDiff.setAttribute("aria-expanded", String(state.diffOpen));
+  if (state.diffOpen) {
+    populateDiffSelectors();
+  }
+}
+
+async function runReportDiff() {
+  if (!els.diffStatusMsg || !els.diffResultBox) return;
+  els.diffStatusMsg.hidden = true;
+  els.diffStatusMsg.textContent = "";
+  try {
+    const url = buildDiffUrl(els.diffBaseSelect?.value, els.diffTargetSelect?.value);
+    els.btnRunDiff.disabled = true;
+    const diffData = await apiJson(url);
+    els.diffResultBox.hidden = false;
+    renderDiffResult(els.diffResultBox, diffData, { fmtLatency, fillStatusBadge });
   } catch (err) {
-    showScanError(err.message);
+    els.diffResultBox.hidden = true;
+    els.diffStatusMsg.hidden = false;
+    els.diffStatusMsg.textContent = err.message;
+  } finally {
+    if (els.btnRunDiff) els.btnRunDiff.disabled = false;
+  }
+}
+
+// ==================== BATCH SCAN ====================
+
+function showBatchError(msg) {
+  if (!els.batchErrorBanner) return;
+  if (!msg) {
+    els.batchErrorBanner.hidden = true;
+    els.batchErrorBanner.textContent = "";
+    return;
+  }
+  els.batchErrorBanner.hidden = false;
+  els.batchErrorBanner.textContent = msg;
+}
+
+function getBatchEls() {
+  return {
+    stateBadge: els.batchStateBadge,
+    progressLabel: els.batchProgressLabel,
+    progressBar: els.batchProgressBar,
+    btnStart: els.btnStartBatch,
+    btnCancel: els.btnCancelBatch,
+    targetsList: els.batchTargetsList,
+  };
+}
+
+function updateBatchStatusUI(batch) {
+  state.batchRunning = batch?.state === "running";
+  renderBatchStatus(getBatchEls(), batch, {
+    fillStatusBadge,
+    onOpenReport: (filename) => openServerReportFromScan(filename),
+  });
+  if (batch?.state === "failed" && batch?.error) {
+    showBatchError(`Batch thất bại: ${batch.error}`);
+  }
+}
+
+function stopBatchPolling() {
+  if (state.batchPoller) {
+    state.batchPoller.stop();
+  }
+}
+
+function startBatchPolling() {
+  stopBatchPolling();
+  state.batchPoller = createSerializedPoller({
+    fetchFn: () => apiJson("/api/batch/status"),
+    intervalMs: 800,
+    maxRetries: 3,
+    onData: async (batch) => {
+      updateBatchStatusUI(batch);
+      if (batch.state !== "running") {
+        await fetchReportList({ skipAutoOpen: state.view !== "report" });
+      }
+    },
+    onShouldContinue: (batch) => batch.state === "running",
+    onRetryError: (_err, attempt, maxRetries) => {
+      showBatchError(`Tạm mất kết nối tới Batch API (thử lại ${attempt}/${maxRetries})...`);
+    },
+    onGiveUp: (_err, maxRetries) => {
+      state.batchRunning = false;
+      if (els.btnStartBatch) els.btnStartBatch.disabled = false;
+      if (els.btnCancelBatch) els.btnCancelBatch.hidden = true;
+      if (els.batchStateBadge) {
+        fillStatusBadge(els.batchStateBadge, "inconclusive", { customText: "Mất kết nối" });
+      }
+      showBatchError(
+        `Mất kết nối tới máy chủ Batch sau ${maxRetries} lần thử lại. Hãy kiểm tra web_ui.py và thử lại.`
+      );
+    },
+  });
+  state.batchPoller.start();
+}
+
+async function handleBatchSubmit(ev) {
+  ev.preventDefault();
+  showBatchError("");
+  if (state.batchRunning || state.batchSubmitting) return;
+
+  try {
+    const maxTargets = Number(state.meta?.max_batch_targets || 20);
+    const defaultMaxRequests = Number(els.batchPerTargetBudget?.value || 150);
+    const defaultDelay = Number(els.batchDelay?.value || 0.3);
+    const maxTotal = Number(els.batchMaxTotal?.value || 600);
+    const targets = parseBatchTargetsInput(els.batchTargetsInput?.value, {
+      defaultMaxRequests,
+      defaultDelay,
+      maxTargets,
+    });
+
+    state.batchSubmitting = true;
+    if (els.btnStartBatch) els.btnStartBatch.disabled = true;
+    const batch = await apiJson("/api/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        targets,
+        max_total_requests: maxTotal,
+      }),
+    });
+    updateBatchStatusUI(batch);
+    startBatchPolling();
+  } catch (err) {
+    showBatchError(err.message);
+  } finally {
+    state.batchSubmitting = false;
+    if (els.btnStartBatch && !state.batchRunning) {
+      els.btnStartBatch.disabled = false;
+    }
+  }
+}
+
+async function handleBatchCancel() {
+  try {
+    const batch = await apiJson("/api/batch/cancel", { method: "POST" });
+    updateBatchStatusUI(batch);
+  } catch (err) {
+    showBatchError(err.message);
   }
 }
 
@@ -1933,18 +2698,55 @@ function bindEvents() {
     exportStandaloneSvg(svgNode, `${baseName}_${suffix}.svg`);
   });
 
-  els.obsSearch.addEventListener("input", () => {
-    state.searchQuery = els.obsSearch.value;
-    if (state.activeDetail) {
-      const s = state.activeDetail.report.summaries[state.activeParamIndex];
-      renderObservationsTable(
-        s,
-        state.activeDetail.report.baseline,
-        state.activeDetail.timing_threshold_default
-      );
-    }
-  });
+  els.obsSearch.addEventListener("input", handleObsSearchInput);
 
+  if (els.historySearch) {
+    els.historySearch.addEventListener("input", () => {
+      state.historyQuery = els.historySearch.value;
+      renderHistoryList();
+    });
+  }
+  if (els.historyStatusFilter) {
+    els.historyStatusFilter.addEventListener("change", () => {
+      state.historyStatusFilter = els.historyStatusFilter.value;
+      renderHistoryList();
+    });
+  }
+  if (els.btnToggleDiff) {
+    els.btnToggleDiff.addEventListener("click", () => {
+      setDiffPanelOpen(!state.diffOpen);
+    });
+  }
+  if (els.btnCloseDiff) {
+    els.btnCloseDiff.addEventListener("click", () => {
+      setDiffPanelOpen(false);
+    });
+  }
+  if (els.btnRunDiff) {
+    els.btnRunDiff.addEventListener("click", runReportDiff);
+  }
+  if (els.batchForm) {
+    els.batchForm.addEventListener("submit", handleBatchSubmit);
+  }
+  if (els.btnCancelBatch) {
+    els.btnCancelBatch.addEventListener("click", handleBatchCancel);
+  }
+
+  els.scanSource.addEventListener("change", changeRequestSource);
+  els.btnPickRequestFile.addEventListener("click", () => els.scanRequestFile.click());
+  els.scanRequestFile.addEventListener("change", loadRequestFile);
+  els.btnClearRequestFile.addEventListener("click", () => {
+    requestInput.invalidate({ clearFile: true });
+    els.scanRequestFile.value = "";
+    els.requestFileStatus.textContent = "Chưa chọn tệp request. Giới hạn 32 KiB.";
+    resetRequestPreviewUI();
+    showScanError("");
+    updateRequestInputUI();
+  });
+  els.scanRequestScheme.addEventListener("change", changeRequestOptions);
+  els.scanRequestCredentials.addEventListener("change", changeRequestOptions);
+  els.btnPreviewRequest.addEventListener("click", previewImportedRequest);
+  els.scanParamsManual.addEventListener("input", updateRequestInputUI);
   els.scanUrl.addEventListener("input", parseQueryParamsFromInput);
   els.scanCookieUseFile.addEventListener("change", () => {
     showScanError("");
@@ -1995,6 +2797,22 @@ function bindEvents() {
   els.scanForm.querySelectorAll('input[name="mode"]').forEach((r) => {
     r.addEventListener("change", updateSubmitLabel);
   });
+  if (els.scanMethod) {
+    els.scanMethod.addEventListener("change", syncScanMethodUI);
+  }
+  if (els.scanContentType) {
+    els.scanContentType.addEventListener("change", syncScanMethodUI);
+  }
+  if (els.scanLocation) {
+    els.scanLocation.addEventListener("change", () => {
+      const loc = els.scanLocation.value;
+      if (requestInput.source === "manual" && ["form", "json", "jsonptr", "multipart"].includes(loc)) {
+        if (els.scanMethod) els.scanMethod.value = "POST";
+        if (els.scanContentType) els.scanContentType.value = loc === "jsonptr" ? "json" : loc;
+      }
+      syncScanMethodUI();
+    });
+  }
   els.scanForm.addEventListener("submit", handleScanSubmit);
 
   els.btnCancelScan.addEventListener("click", async () => {
@@ -2020,6 +2838,7 @@ function bindEvents() {
 async function bootstrap() {
   bindEvents();
   updateSubmitLabel();
+  syncScanMethodUI();
   updateCookieModeUI();
   setHistoryDropdownOpen(isDesktopRailLayout());
 
@@ -2035,6 +2854,12 @@ async function bootstrap() {
       .then((job) => {
         renderJobStatus(job);
         if (job.state === "running") startPolling();
+      })
+      .catch(() => {}),
+    apiJson("/api/batch/status")
+      .then((batch) => {
+        updateBatchStatusUI(batch);
+        if (batch.state === "running") startBatchPolling();
       })
       .catch(() => {}),
   ]);

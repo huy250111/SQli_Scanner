@@ -326,6 +326,16 @@ code,
   font-size: 0.875rem;
 }
 
+.input-area {
+  min-height: 76px;
+  resize: vertical;
+  line-height: 1.45;
+}
+
+select.input {
+  cursor: pointer;
+}
+
 .input-sm {
   min-height: 36px;
   padding: 4px 12px;
@@ -970,21 +980,39 @@ code,
   gap: 8px;
 }
 
-.sim-track {
+.sim-progress {
   width: 120px;
   height: 8px;
-  background-color: var(--surface-alt);
+  appearance: none;
+  -webkit-appearance: none;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+  background-color: var(--surface-alt);
   overflow: hidden;
+  accent-color: var(--accent);
 }
 
-.sim-fill {
-  height: 100%;
+.sim-progress::-webkit-progress-bar {
+  background-color: var(--surface-alt);
+}
+
+.sim-progress::-webkit-progress-value {
   background-color: var(--accent);
 }
 
-.sim-fill-warn {
+.sim-progress::-moz-progress-bar {
+  background-color: var(--accent);
+}
+
+.sim-progress-warn {
+  accent-color: var(--chart-timing);
+}
+
+.sim-progress-warn::-webkit-progress-value {
+  background-color: var(--chart-timing);
+}
+
+.sim-progress-warn::-moz-progress-bar {
   background-color: var(--chart-timing);
 }
 
@@ -1821,13 +1849,155 @@ code,
   margin-bottom: 12px;
 }
 
-.progress-fill {
-  height: 100%;
+.progress-fill-meter {
+  display: block;
   width: 100%;
-  transform: scaleX(0);
-  transform-origin: left center;
+  height: 100%;
+  border: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--surface-alt);
+  accent-color: var(--accent);
+}
+
+.progress-fill-meter::-webkit-progress-bar {
+  background-color: var(--surface-alt);
+}
+
+.progress-fill-meter::-webkit-progress-value {
   background-color: var(--accent);
-  transition: transform 200ms ease;
+  transition: width 200ms ease;
+}
+
+.progress-fill-meter::-moz-progress-bar {
+  background-color: var(--accent);
+}
+
+/* ==================== HISTORY FILTERS, DIFF & BATCH ==================== */
+
+.history-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.csrf-rotate-label {
+  margin-top: 6px;
+  font-weight: 500;
+  font-size: 0.8125rem;
+}
+
+.diff-panel {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 18px 20px;
+  margin-bottom: 16px;
+}
+
+.diff-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+  margin-bottom: 12px;
+}
+
+.diff-run-wrap {
+  display: flex;
+  align-items: flex-end;
+}
+
+.diff-summary-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.diff-baseline-bar {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-alt);
+  margin-bottom: 12px;
+}
+
+.batch-panel {
+  margin-top: 20px;
+}
+
+.batch-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.batch-progress-wrap {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.batch-progress-meter {
+  height: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  margin-bottom: 12px;
+}
+
+.batch-targets-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.batch-target-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-alt);
+}
+
+.batch-target-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.batch-target-url {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.batch-target-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 820px) {
+  .diff-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .phase-steps {
@@ -1959,7 +2129,7 @@ code,
 
   .rail-controls {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
   }
 
@@ -2213,6 +2383,8 @@ code,
   .obs-filters,
   .param-tabs,
   .skip-link,
+  #diff-panel,
+  #batch-panel,
   #view-scan {
     display: none !important;
   }

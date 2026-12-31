@@ -1,0 +1,29 @@
+{
+  "targets": [
+    {
+      "label": "lab-query-vuln",
+      "url": "http://127.0.0.1:8080/lab/query?id=1",
+      "params": ["id"],
+      "dbms": "sqlite",
+      "context": "single_quote",
+      "delay": 0
+    },
+    {
+      "label": "lab-safe-control",
+      "url": "http://127.0.0.1:8080/lab/safe?id=1",
+      "params": ["id"],
+      "dbms": "sqlite",
+      "context": "single_quote",
+      "delay": 0
+    },
+    {
+      "label": "lab-nested-json-import",
+      "request_file": "nested_json.http",
+      "request_scheme": "http",
+      "params": ["jsonptr:/users/0/id"],
+      "dbms": "sqlite",
+      "context": "single_quote",
+      "delay": 0
+    }
+  ]
+}

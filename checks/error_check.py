@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 from checks import cases
 from core import parser
 from core.models import BaselineResult, CheckObservation
-from core.requester import Requester
+from core.requester import BudgetExhausted, Requester
+from core.target import RequestTemplate, TargetError, parse_point, send_built
 
 
 def run(
@@ -16,29 +17,46 @@ def run(
     allowlist: list[str],
     baseline: BaselineResult,
     requester: Requester,
+    *,
+    template: RequestTemplate | None = None,
+    profile: str = "auto",
+    context: str = "auto",
 ) -> list[CheckObservation]:
+    tpl = template or RequestTemplate(url=url, method="GET")
+    point = parse_point(parameter)
     out: list[CheckObservation] = []
     ref = (
         f"status={sorted(baseline.status_codes)} "
         f"len_med={baseline.median_response_length:.0f} "
         f"stable={baseline.is_stable}"
     )
-    for case in cases.error_cases():
+    for case in cases.error_cases(profile, context):
         try:
-            new_url = parser.set_param(url, parameter, case.input_value, allowlist)
-        except parser.ParserError:
+            built = tpl.build(point, case.input_value)
+        except (parser.ParserError, TargetError):
             continue
-        resp = requester.get(new_url)
+        try:
+            resp = send_built(requester, built)
+        except BudgetExhausted as exc:
+            exc.partial = out
+            raise
         out.append(
             CheckObservation(
                 test_id=case.test_id,
-                parameter=parameter,
+                parameter=point.label,
                 technique=case.technique,
                 timestamp=datetime.now(timezone.utc).isoformat(),
                 response=resp,
                 baseline_reference=ref,
                 iteration=1,
-                evidence={"payload": case.input_value, "name": case.name},
+                evidence={
+                    "payload": case.input_value,
+                    "name": case.name,
+                    "context": case.context,
+                    "injection_point": point.label,
+                    "location": point.location,
+                    "method": tpl.method,
+                },
             )
         )
     return out

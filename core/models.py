@@ -17,6 +17,7 @@ class HttpResponse:
     redirect_location: str | None = None
     attempt: int = 1
     error: str | None = None
+    method: str = "GET"
 
     @property
     def ok(self) -> bool:

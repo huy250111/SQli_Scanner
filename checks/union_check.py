@@ -8,7 +8,8 @@ import config
 from checks import cases
 from core import parser
 from core.models import BaselineResult, CheckObservation
-from core.requester import Requester
+from core.requester import BudgetExhausted, Requester
+from core.target import RequestTemplate, TargetError, parse_point, send_built
 
 
 def run(
@@ -17,21 +18,31 @@ def run(
     allowlist: list[str],
     baseline: BaselineResult,
     requester: Requester,
+    *,
+    template: RequestTemplate | None = None,
+    profile: str = "auto",
+    context: str = "auto",
 ) -> list[CheckObservation]:
     if not baseline.is_stable:
         return []
+    tpl = template or RequestTemplate(url=url, method="GET")
+    point = parse_point(parameter)
     out: list[CheckObservation] = []
     ref = f"median_len={baseline.median_response_length:.0f} max_cols={config.MAX_UNION_COLUMNS}"
-    for case in cases.union_cases(config.MAX_UNION_COLUMNS):
+    for case in cases.union_cases(config.MAX_UNION_COLUMNS, profile, context):
         try:
-            new_url = parser.set_param(url, parameter, case.payload_template, allowlist)
-        except parser.ParserError:
+            built = tpl.build(point, case.payload_template)
+        except (parser.ParserError, TargetError):
             continue
-        resp = requester.get(new_url)
+        try:
+            resp = send_built(requester, built)
+        except BudgetExhausted as exc:
+            exc.partial = out
+            raise
         out.append(
             CheckObservation(
                 test_id=case.test_id,
-                parameter=parameter,
+                parameter=point.label,
                 technique=case.technique,
                 timestamp=datetime.now(timezone.utc).isoformat(),
                 response=resp,
@@ -41,6 +52,10 @@ def run(
                     "payload": case.payload_template,
                     "canary": case.canary,
                     "columns": int(case.test_id.split("_")[-1]),
+                    "context": case.context,
+                    "injection_point": point.label,
+                    "location": point.location,
+                    "method": tpl.method,
                 },
             )
         )

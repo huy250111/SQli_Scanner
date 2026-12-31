@@ -8,7 +8,8 @@ import config
 from checks import cases
 from core import parser
 from core.models import BaselineResult, CheckObservation
-from core.requester import Requester
+from core.requester import BudgetExhausted, Requester
+from core.target import RequestTemplate, TargetError, parse_point, send_built
 
 
 def run(
@@ -17,22 +18,32 @@ def run(
     allowlist: list[str],
     baseline: BaselineResult,
     requester: Requester,
+    *,
+    template: RequestTemplate | None = None,
+    profile: str = "auto",
+    context: str = "auto",
 ) -> list[CheckObservation]:
     if not baseline.is_stable:
         return []
+    tpl = template or RequestTemplate(url=url, method="GET")
+    point = parse_point(parameter)
     out: list[CheckObservation] = []
     ref = f"median={baseline.median_time:.3f}s mad={baseline.mad_time:.3f}s"
-    for case in cases.timing_cases():
+    for case in cases.timing_cases(profile, context):
         try:
-            new_url = parser.set_param(url, parameter, case.input_value, allowlist)
-        except parser.ParserError:
+            built = tpl.build(point, case.input_value)
+        except (parser.ParserError, TargetError):
             continue
         for i in range(config.TIMING_SAMPLES):
-            resp = requester.get(new_url, retry=False, delay=0.0)
+            try:
+                resp = send_built(requester, built, retry=False, delay=0.0)
+            except BudgetExhausted as exc:
+                exc.partial = out
+                raise
             out.append(
                 CheckObservation(
                     test_id=case.test_id,
-                    parameter=parameter,
+                    parameter=point.label,
                     technique=case.technique,
                     timestamp=datetime.now(timezone.utc).isoformat(),
                     response=resp,
@@ -42,6 +53,12 @@ def run(
                         "payload": case.input_value,
                         "name": case.name,
                         "kind": "latency_monitoring",
+                        "sleep_seconds": case.sleep_seconds,
+                        "engine": case.engine,
+                        "context": context,
+                        "injection_point": point.label,
+                        "location": point.location,
+                        "method": tpl.method,
                     },
                 )
             )

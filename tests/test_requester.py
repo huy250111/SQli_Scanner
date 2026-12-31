@@ -70,6 +70,30 @@ class TestRequester(unittest.TestCase):
             self.assertIsNotNone(resp.error)
             self.assertEqual(m.call_count, 1)
 
+    def test_relative_redirect_location_joined_and_scoped(self) -> None:
+        r = Requester(delay=0.0, timeout=1.0, budget=5)
+        fake = self._fake_response(
+            status=302, text="", headers={"Location": "/login.php"}
+        )
+        with mock.patch.object(r.session, "get", return_value=fake):
+            resp = r.get("http://10.0.0.1/app/index.php")
+        self.assertEqual(resp.redirect_location, "http://10.0.0.1/login.php")
+        self.assertTrue(Requester.detect_login_redirect(resp))
+
+    def test_redirect_without_location_not_treated_as_login_loss(self) -> None:
+        from core.models import HttpResponse
+
+        resp = HttpResponse(
+            url="http://10.0.0.1/x",
+            status_code=302,
+            headers={},
+            body="",
+            response_length=0,
+            response_time=0.01,
+            redirect_location=None,
+        )
+        self.assertFalse(Requester.detect_login_redirect(resp))
+
 
 if __name__ == "__main__":
     unittest.main()
